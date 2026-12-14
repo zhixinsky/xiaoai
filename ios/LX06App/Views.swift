@@ -372,10 +372,9 @@ struct SettingsView: View {
         .scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(
             SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
-                if editingRole && !roleEditorFrame.contains(tap.location) {
-                    editingRole = false
-                }
-            }
+                if !roleEditorFrame.contains(tap.location) { editingRole = false }
+            },
+            including: editingRole ? .all : .subviews
         )
         .navigationTitle("设置")
         .onDisappear { editingRole = false }
@@ -413,8 +412,9 @@ private struct WakePolicySection: View {
                 Picker("语音唤醒", selection: draft.mode) {
                     Text("全天允许").tag(WakePolicy.Mode.always)
                     Text("手动禁用").tag(WakePolicy.Mode.disabled)
-                    Text("仅在指定时段").tag(WakePolicy.Mode.scheduled)
+                    Text("指定时段").tag(WakePolicy.Mode.scheduled)
                 }
+                .pickerStyle(.segmented)
                 .disabled(saving)
                 if draft.mode.wrappedValue == .scheduled {
                     DatePicker("每天开始", selection: timeBinding(draft.startMinute), displayedComponents: .hourAndMinute)
