@@ -72,7 +72,7 @@ struct SpeakerStatus: Decodable {
     let score: Double?
 }
 
-struct Message: Decodable {
+struct Message: Decodable, Equatable {
     let time: Int
     let role, text: String
     var fromUser: Bool { role == "user" }

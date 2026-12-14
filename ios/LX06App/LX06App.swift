@@ -17,6 +17,8 @@ final class SpeakerModel: ObservableObject {
     @Published var sending = false
 
     private let recorder = PhoneRecorder()
+    private var historyRequest = UUID()
+    private var clearingHistory = false
     private var press = UUID()
     private var recordingMode: VoiceMode = .ask
     private var recordingSender: SenderRole = .father
@@ -50,6 +52,7 @@ final class SpeakerModel: ObservableObject {
         connection = nil
         status = nil
         voice = VoiceStatus(state: "idle", available: false)
+        historyRequest = UUID()
         messages = []
         settings = nil
         error = nil
@@ -75,24 +78,32 @@ final class SpeakerModel: ObservableObject {
         }
     }
 
-    func refreshMessages() async {
-        guard let api else { return }
+    func refreshMessages(reportErrors: Bool = true) async {
+        guard let api, !clearingHistory else { return }
+        let request = UUID()
+        historyRequest = request
         do {
             let result: [Message] = try await api.request("history")
-            guard !Task.isCancelled, connection?.url == api.connection.url else { return }
-            messages = result
+            guard !Task.isCancelled, historyRequest == request else { return }
+            if messages != result { messages = result }
         } catch {
-            guard !isCancelled(error), connection?.url == api.connection.url else { return }
+            guard reportErrors, historyRequest == request, !isCancelled(error) else { return }
             self.error = error.localizedDescription
         }
     }
 
     func clearMessages() async {
-        guard let api else { return }
+        guard let api, !clearingHistory else { return }
+        clearingHistory = true
+        let request = UUID()
+        historyRequest = request
+        defer { clearingHistory = false }
         do {
             let _: Acknowledgement = try await api.request("history", method: "POST", action: "clear-history")
-            messages = []
-        } catch { self.error = error.localizedDescription }
+            if historyRequest == request { messages = [] }
+        } catch {
+            if historyRequest == request { self.error = error.localizedDescription }
+        }
     }
 
     func loadSettings() async {
