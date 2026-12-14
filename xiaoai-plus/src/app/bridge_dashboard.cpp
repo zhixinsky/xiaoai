@@ -18,7 +18,7 @@
 namespace xiaoai_plus::app {
 namespace {
 auto kLog = GetLogger("dashboard");
-constexpr int kDashboardPort = 8088;
+constexpr int kDashboardPort = 7088;
 
 std::string ReadAuthorization() {
   const int fd = open("/data/xiaoai-plus/web-password", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);

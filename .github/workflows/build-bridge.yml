@@ -15,37 +15,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build native NAS image
-        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:optimized-v5-amd64 .
+        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:optimized-v5-7088-amd64 .
       - name: Smoke-test server startup
         run: |
+          docker image inspect xiaoai-lx06-o2:optimized-v5-7088-amd64 --format "{{json .Config.ExposedPorts}}" | jq -e 'has("7088/tcp")'
           config="$(mktemp -d)"
           sed 's/^api_key = .*/api_key = smoke-test-placeholder/' xiaoai-plus/config.ini.example > "$config/config.ini"
           printf '\n[bridge]\nmode = server\nlisten_addr = 127.0.0.1\nlisten_port = 5100\nallowed_client_ip = 127.0.0.1\ntoken = smoke-test-only\n' >> "$config/config.ini"
           printf "%s\n" smoke-dashboard-password > "$config/web-password"
           chmod 600 "$config/config.ini" "$config/web-password"
           sudo chown -R 0:0 "$config"
-          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:optimized-v5-amd64
+          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:optimized-v5-7088-amd64
           trap 'docker logs lx06-smoke; docker rm -f lx06-smoke >/dev/null' EXIT
           timeout 30 bash -c 'until (echo >/dev/tcp/127.0.0.1/5100) 2>/dev/null; do sleep 1; done'
-          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/)" = 401
-          curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:8088/ | grep -q 'LX06 豆包'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:7088/)" = 401
+          curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:7088/ | grep -q 'LX06 豆包'
           cfg_hash="$(sudo sha256sum "$config/config.ini")"
           credentials=admin:smoke-dashboard-password
-          history=http://127.0.0.1:8088/api/history
-          talk=http://127.0.0.1:8088/api/remote-voice
+          history=http://127.0.0.1:7088/api/history
+          talk=http://127.0.0.1:7088/api/remote-voice
           test "$(curl -sS -o /dev/null -w '%{http_code}' "$talk")" = 401
           curl -fsS -u "$credentials" "$talk" | jq -e '.state == "idle" and .available == false'
           test "$(curl -sS -u "$credentials" -X POST -o /dev/null -w '%{http_code}' "$talk")" = 403
           test "$(curl -sS -u "$credentials" -X POST -H 'X-LX06-Settings: remote-voice' -o /dev/null -w '%{http_code}' "$talk")" = 400
           test "$(head -c 6400 /dev/zero | curl -sS -u "$credentials" -H 'X-LX06-Settings: remote-voice' -H 'Content-Type: application/octet-stream' --data-binary @- -o /dev/null -w '%{http_code}' "$talk")" = 409
           curl -fsS -u "$credentials" -X POST -H 'X-LX06-Settings: remote-voice' "$talk/stop" | jq -e '.state == "idle"'
-          curl -fsS -u "$credentials" http://127.0.0.1:8088/remote-mic.js | grep -q 'registerProcessor'
+          curl -fsS -u "$credentials" http://127.0.0.1:7088/remote-mic.js | grep -q 'registerProcessor'
           test "$(curl -sS -o /dev/null -w '%{http_code}' "$history")" = 401
           curl -fsS -u "$credentials" "$history" | jq -e 'length == 0'
           test "$(curl -sS -u "$credentials" -X POST -o /dev/null -w '%{http_code}' "$history")" = 403
           curl -fsS -u "$credentials" -X POST -H 'X-LX06-Settings: clear-history' "$history" | jq -e '.cleared'
-          curl -fsS -u "$credentials" http://127.0.0.1:8088/api/status | jq -e '.connected == false and .dropped == 0'
-          url=http://127.0.0.1:8088/api/settings
+          curl -fsS -u "$credentials" http://127.0.0.1:7088/api/status | jq -e '.connected == false and .dropped == 0'
+          url=http://127.0.0.1:7088/api/settings
           settings='{"s32_shift":12,"playback_gain":1.5,"idle_seconds":45,"system_role":"测试助手"}'
           test "$(curl -sS -u "$credentials" -o /dev/null -w '%{http_code}' -X POST --data "$settings" "$url")" = 403
           test "$(curl -sS -u "$credentials" -H 'X-LX06-Settings: save' -o /dev/null -w '%{http_code}' --data '{}' "$url")" = 400
@@ -54,13 +55,13 @@ jobs:
           test "$(sudo sha256sum "$config/config.ini")" = "$cfg_hash"
           curl -fsS -u "$credentials" "$url" | jq -e '.saved.idle_seconds == 45 and .active.idle_seconds == 120'
           docker restart lx06-smoke
-          timeout 30 bash -c 'until curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:8088/api/settings | jq -e ".active.idle_seconds == 45 and .active.s32_shift == 12"; do sleep 1; done'
+          timeout 30 bash -c 'until curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:7088/api/settings | jq -e ".active.idle_seconds == 45 and .active.s32_shift == 12"; do sleep 1; done'
       - name: Export image
-        run: docker save xiaoai-lx06-o2:optimized-v5-amd64 | gzip > xiaoai-lx06-o2-optimized-v5-amd64.tar.gz
+        run: docker save xiaoai-lx06-o2:optimized-v5-7088-amd64 | gzip > xiaoai-lx06-o2-optimized-v5-7088-amd64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: synology-o2-optimized-v5-amd64
+          name: synology-o2-optimized-v5-7088-amd64
           path: |
-            xiaoai-lx06-o2-optimized-v5-amd64.tar.gz
+            xiaoai-lx06-o2-optimized-v5-7088-amd64.tar.gz
           if-no-files-found: error
           compression-level: 0

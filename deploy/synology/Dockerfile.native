@@ -42,4 +42,5 @@ WORKDIR /opt/lx06
 COPY --from=build /opt/sherpa/lib/ /opt/sherpa/lib/
 ENV LD_LIBRARY_PATH=/opt/sherpa/lib
 COPY --from=build /runtime/ ./
+EXPOSE 7088/tcp
 ENTRYPOINT ["./xiaoai_plus_speaker", "-c", "/data/xiaoai-plus/config.ini"]
