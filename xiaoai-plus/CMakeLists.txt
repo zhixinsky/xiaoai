@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(XIAOAI_SHARED_SHERPA "Link the installed sherpa-onnx shared C API" OFF)
+
 set(SHERPA_ONNX_STATIC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets/sherpa_onnx_static" CACHE PATH "Path to sherpa_onnx static package root")
 
 include(FetchContent)
@@ -188,6 +190,10 @@ set(_sherpa_static_libs
   onnxruntime
   ssentencepiece_core
 )
+if(XIAOAI_SHARED_SHERPA)
+  set(_sherpa_static_libs sherpa-onnx-cxx-api sherpa-onnx-c-api onnxruntime)
+endif()
+
 set(SHERPA_ONNX_STATIC_LIBRARIES "")
 foreach(_lib ${_sherpa_static_libs})
   find_library(_found_${_lib}

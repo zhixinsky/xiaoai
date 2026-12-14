@@ -16,7 +16,7 @@ RUN git clone --depth 1 --branch v1.12.25 https://github.com/k2-fsa/sherpa-onnx.
 
 COPY xiaoai-plus /src
 RUN libs="/usr/lib/$(gcc -dumpmachine)" \
-    && cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_STATIC_ROOT=/opt/sherpa \
+    && cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_STATIC_ROOT=/opt/sherpa -DXIAOAI_SHARED_SHERPA=ON \
       -DZLIB_STATIC_LIB="$libs/libz.a" -DSSL_STATIC_LIB="$libs/libssl.a" -DCRYPTO_STATIC_LIB="$libs/libcrypto.a" \
       -DWEBRTC_STATIC_LIB="$libs/libwebrtc_audio_processing.a" \
     && cmake --build /build --parallel 2 --target xiaoai_plus_speaker \
