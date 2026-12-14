@@ -158,6 +158,30 @@ final class SpeakerModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func sendText(_ value: String, mode: VoiceMode, sender: SenderRole) async -> Bool {
+        guard let api, voice.available == true, !preparing, !recording, !sending else { return false }
+        guard voice.textInput == true, mode != .relay || voice.relay == true else {
+            error = "目前的群晖服务还不支持这个文字模式，请更新容器。"
+            return false
+        }
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= 1500 else {
+            error = "请输入文字，最多约 500 个汉字。"
+            return false
+        }
+        sending = true
+        defer { sending = false }
+        do {
+            let body = try JSONEncoder().encode(["text": text])
+            voice = try await api.request("remote-voice", method: "POST", action: "remote-voice",
+                                          body: body, mode: mode, sender: mode == .relay ? sender : nil)
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
     func stopReply() async {
         guard let api else { return }
         do {

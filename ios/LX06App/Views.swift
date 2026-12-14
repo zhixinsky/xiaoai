@@ -64,6 +64,8 @@ struct ConnectView: View {
 struct TalkView: View {
     @ObservedObject var model: SpeakerModel
     @State private var held = false
+    @State private var typedMessage = ""
+    @FocusState private var typing: Bool
     @AppStorage("lx06VoiceMode") private var mode: VoiceMode = .ask
     @AppStorage("lx06SenderRole") private var sender: SenderRole = .father
 
@@ -152,6 +154,40 @@ struct TalkView: View {
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 36)
                 .background(.background, in: RoundedRectangle(cornerRadius: 24))
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("打字发送", systemImage: "keyboard")
+                        .font(.headline)
+                    TextField(mode == .ask ? "输入想问豆包的问题" : "输入想转述的话",
+                              text: $typedMessage, axis: .vertical)
+                        .lineLimit(2...6)
+                        .focused($typing)
+                        .padding(12)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 12))
+                    HStack {
+                        if model.voice.textInput == nil {
+                            Text("需要支持文字输入的群晖版本").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            let draft = typedMessage
+                            Task {
+                                if await model.sendText(draft, mode: mode, sender: sender) {
+                                    if typedMessage == draft { typedMessage = "" }
+                                    typing = false
+                                }
+                            }
+                        } label: {
+                            Label("发送", systemImage: "arrow.up.circle.fill").fontWeight(.semibold)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.voice.textInput != true || model.voice.available != true ||
+                                  model.recording || model.preparing || model.sending ||
+                                  typedMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(16)
+                .background(.background, in: RoundedRectangle(cornerRadius: 20))
                 if let status = model.status {
                     HStack {
                         metric("今日用量", status.usage.map { $0.formatted() + " Token" } ?? "—")

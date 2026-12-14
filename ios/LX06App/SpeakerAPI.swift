@@ -105,6 +105,12 @@ struct VoiceStatus: Decodable {
     let state: String
     let available: Bool?
     var relay: Bool? = nil
+    var textInput: Bool? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case state, available, relay
+        case textInput = "text_input"
+    }
     var busy: Bool { ["queued", "connecting", "waiting", "speaking"].contains(state) }
     var label: String {
         switch state {
