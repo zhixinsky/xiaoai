@@ -232,6 +232,7 @@ add_library(xiaoai_plus_core
   src/memory/http.cpp
   src/memory/selftest.cpp
   src/app/app.cpp
+  src/app/bridge_dashboard.cpp
   src/bridge/ax5_bridge_server.cpp
   src/device/device_control.cpp
   src/input/stop_key.cpp

@@ -32,6 +32,8 @@
 #include "wakeup/exit_echo_guard.hpp"
 #include "wakeup/trigger.hpp"
 
+namespace ix { class HttpServer; }
+
 namespace xiaoai_plus::app {
 
 enum class Lifecycle {
@@ -94,7 +96,9 @@ class App {
   bool StartRecorder();
   void RestartBargeCapture();
   void LogKwsDiagnostics();
-  void OnAudio(const std::vector<uint8_t>& chunk);
+  void OnAudio(const std::vector<uint8_t>& chunk, uint64_t generation = 0);
+  void StartBridgeDashboard();
+  void OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished);
   void OnPlaybackChunkProcessed(bool success);
   void OnPlaybackStall();
   void FailWorker(const char* name);
@@ -169,6 +173,8 @@ class App {
   std::chrono::steady_clock::time_point last_kws_diag_log_{};
   std::unique_ptr<audio::AplayPlayer> player_;
   std::unique_ptr<bridge::Ax5BridgeServer> bridge_server_;
+  std::unique_ptr<ix::HttpServer> dashboard_;
+  std::atomic<int64_t> last_local_wake_{0};
   std::unique_ptr<realtime::Client> client_;
   std::unique_ptr<realtime::Client> fresh_client_;
   std::unique_ptr<audio::shadow::PairedWebrtcAec> barge_aec_;
@@ -245,6 +251,9 @@ class App {
   std::thread kws_consumer_thread_;
 
   std::mutex mu_;
+  std::vector<uint8_t> bridge_cloud_pcm_;
+  uint64_t bridge_cloud_generation_{0};
+  bool bridge_cloud_started_{false};
   bool is_ai_speaking_{false};
   bool stream_audio_done_{false};
   bool reply_pending_{false};

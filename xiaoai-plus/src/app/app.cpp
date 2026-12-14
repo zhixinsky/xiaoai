@@ -10,6 +10,8 @@
 #include <fstream>
 #include <future>
 #include <cstring>
+#include <ctime>
+#include <ixwebsocket/IXHttpServer.h>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -288,7 +290,19 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
   kws_listener_ = std::make_unique<wakeup::LocalListener>(kws_cfg);
 
   realtime::Client::Callbacks callbacks;
-  callbacks.on_audio = [this](const std::vector<uint8_t>& chunk) { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnAudio(chunk); };
+  callbacks.on_audio = [this](const std::vector<uint8_t>& chunk) {
+    std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_);
+    if (!legacy_effects_live_.load()) return;
+    if (bridge_server_ && cfg_.realtime.protocol == "o2")
+      OnBridgeCloudAudio(chunk, false);
+    else
+      OnAudio(chunk);
+  };
+  callbacks.on_audio_done = [this]() {
+    std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_);
+    if (legacy_effects_live_.load() && bridge_server_ && cfg_.realtime.protocol == "o2")
+      OnBridgeCloudAudio({}, true);
+  };
   callbacks.on_set_ai_speaking = [this](bool speaking) { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnSetAiSpeaking(speaking); };
   callbacks.on_asr_turn = [this](const realtime::duplex::Event& event) {
     std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_);
@@ -1042,6 +1056,7 @@ bool App::Run() {
       if (client_) client_->Stop();
       return false;
     }
+    StartBridgeDashboard();
   } else {
     StartKwsConsumer();
     if (!StartRecorder()) {
@@ -1099,6 +1114,7 @@ void App::Stop() {
   control_cv_.notify_all();
   if (control_thread_.joinable()) control_thread_.join();
   // End paid uplink before joining any playback thread or external audio process.
+  if (dashboard_) { dashboard_->stop(); dashboard_.reset(); }
   if (client_) client_->Stop();
   if (fresh_client_) fresh_client_->Stop();
   if (memory_) memory_->Stop();
@@ -1604,7 +1620,42 @@ void App::LogKwsDiagnostics() {
   }
 }
 
-void App::OnAudio(const std::vector<uint8_t>& chunk) {
+void App::OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished) {
+  // The cascade bridge uses 256 ms of 24 kHz mono S16 before sending 85 ms blocks.
+  constexpr size_t kPrerollBytes = 12288;
+  constexpr size_t kBlockBytes = 4096;
+  const uint64_t generation = ActivePlayerGeneration();
+  std::vector<uint8_t> ready_pcm;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (bridge_cloud_generation_ != generation) {
+      bridge_cloud_pcm_.clear();
+      bridge_cloud_started_ = false;
+      bridge_cloud_generation_ = generation;
+    }
+    if (!gate_ || gate_->step() != wakeup::Step::kActive || NativeBlocked() ||
+        memory_switching_.load() || cue_requested_.load() != audio::SessionCue::kNone) {
+      bridge_cloud_pcm_.clear();
+      bridge_cloud_started_ = false;
+      return;
+    }
+    bridge_cloud_pcm_.insert(bridge_cloud_pcm_.end(), chunk.begin(), chunk.end());
+    if (!bridge_cloud_started_ && !finished && bridge_cloud_pcm_.size() < kPrerollBytes)
+      return;
+    const size_t count = finished ? bridge_cloud_pcm_.size()
+                                 : bridge_cloud_pcm_.size() / kBlockBytes * kBlockBytes;
+    ready_pcm.assign(bridge_cloud_pcm_.begin(), bridge_cloud_pcm_.begin() + count);
+    bridge_cloud_pcm_.erase(bridge_cloud_pcm_.begin(), bridge_cloud_pcm_.begin() + count);
+    bridge_cloud_started_ = !finished;
+  }
+  for (size_t offset = 0; offset < ready_pcm.size(); offset += kBlockBytes) {
+    if (ActivePlayerGeneration() != generation) break;
+    const auto end = std::min(offset + kBlockBytes, ready_pcm.size());
+    OnAudio(std::vector<uint8_t>(ready_pcm.begin() + offset, ready_pcm.begin() + end), generation);
+  }
+}
+
+void App::OnAudio(const std::vector<uint8_t>& chunk, uint64_t generation) {
   if (memory_switching_.load() || cue_requested_.load()!=audio::SessionCue::kNone) return;
   if ((!player_ && !bridge_server_) || !gate_ || gate_->step() != wakeup::Step::kActive ||
       NativeBlocked()) {
@@ -1620,7 +1671,7 @@ void App::OnAudio(const std::vector<uint8_t>& chunk) {
   const float gain = cfg_.audio.playback_gain;
   const bool need_gain = !(gain >= 0.999f && gain <= 1.001f);
 
-  const uint64_t generation = ActivePlayerGeneration();
+  if (generation == 0) generation = ActivePlayerGeneration();
   if(barge_capture_) {std::lock_guard<std::mutex> lock(barge_mu_);playback_owner_generation_=generation;}
   bool played;
   if (need_gain) {
@@ -1981,6 +2032,7 @@ void App::UplinkLevelEvent(int event) {
 
 void App::OnArm(const std::string& reason) {OnArm(reason,KwsTicket{});}
 void App::OnArm(const std::string& reason,const KwsTicket& ticket) {
+  if (reason.rfind("local_kws:", 0) == 0) last_local_wake_.store(std::time(nullptr));
   if(ticket && !KwsTicketCurrent(ticket))return;
   if(!ticket)InvalidateKws();
   exit_echo_guard_.Reset();
@@ -2343,6 +2395,8 @@ void App::BeginFarewellStateLocked() {
 void App::InterruptPlayback(audio::SessionCue cue) {
   {
     std::lock_guard<std::mutex> lock(mu_);
+    bridge_cloud_pcm_.clear();
+    bridge_cloud_started_ = false;
     pending_playback_chunks_ = 0;
   }
   if (!kws_only_ && !stopping_.load()) {
