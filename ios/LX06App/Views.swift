@@ -265,8 +265,12 @@ struct TalkView: View {
 }
 
 struct HistoryView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var model: SpeakerModel
     @State private var confirm = false
+    @State private var visible = false
+
+    private var autoRefresh: Bool { visible && scenePhase == .active }
 
     var body: some View {
         Group {
@@ -303,7 +307,20 @@ struct HistoryView: View {
             Button("清空对话", role: .destructive) { Task { await model.clearMessages() } }
         }
         .refreshable { await model.refreshMessages() }
-        .task { await model.refreshMessages() }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .task(id: autoRefresh) {
+            guard autoRefresh else { return }
+            await model.refreshMessages()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                } catch {
+                    return
+                }
+                await model.refreshMessages(reportErrors: false)
+            }
+        }
     }
 }
 
