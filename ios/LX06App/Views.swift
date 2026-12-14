@@ -311,6 +311,8 @@ struct SettingsView: View {
     @ObservedObject var model: SpeakerModel
     @State private var draft: VoiceSettings?
     @State private var confirmSignOut = false
+    @State private var roleEditorFrame = CGRect.null
+    @FocusState private var editingRole: Bool
 
     var body: some View {
         Form {
@@ -325,7 +327,15 @@ struct SettingsView: View {
                     Stepper("空闲退出 \(binding.idle.wrappedValue) 秒", value: binding.idle, in: 1...900)
                 }
                 Section("助手人设") {
-                    TextEditor(text: binding.role).frame(minHeight: 110).accessibilityLabel("助手人设")
+                    TextEditor(text: binding.role)
+                        .frame(minHeight: 110)
+                        .focused($editingRole)
+                        .accessibilityLabel("助手人设")
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { frame in
+                            roleEditorFrame = frame
+                        }
                 }
                 if model.pendingSettings {
                     Section {
@@ -341,7 +351,16 @@ struct SettingsView: View {
                 Button("退出登录", role: .destructive) { confirmSignOut = true }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
+                if editingRole && !roleEditorFrame.contains(tap.location) {
+                    editingRole = false
+                }
+            }
+        )
         .navigationTitle("设置")
+        .onDisappear { editingRole = false }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
