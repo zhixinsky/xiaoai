@@ -100,7 +100,7 @@ class App {
   void OnAudio(const std::vector<uint8_t>& chunk, uint64_t generation = 0);
   void StartBridgeDashboard();
   bool QueueRemoteVoice(std::vector<uint8_t> pcm);
-  void RunRemoteVoice(std::vector<uint8_t> pcm);
+  void RunRemoteVoice(std::vector<uint8_t> pcm, uint64_t revision);
   void FinishRemoteVoice(const char* reason, uint64_t revision);
   const char* RemoteVoiceStatus() const;
   void RecordDashboardMessage(bool from_user, const std::string& text);
