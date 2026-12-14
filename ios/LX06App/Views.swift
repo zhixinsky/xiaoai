@@ -336,6 +336,9 @@ struct SettingsView: View {
         .confirmationDialog("退出登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { model.signOut() }
         }
-        .task { await model.loadSettings(); draft = model.settings }
+        .task {
+            await model.loadSettings()
+            if !Task.isCancelled { draft = model.settings }
+        }
     }
 }

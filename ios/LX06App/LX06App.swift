@@ -56,15 +56,20 @@ final class SpeakerModel: ObservableObject {
         notice = nil
     }
 
+    private func isCancelled(_ error: Error) -> Bool {
+        Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     func refreshVoice() async {
         guard let api else { return }
         do {
             let next: VoiceStatus = try await api.request("remote-voice")
             let speaker: SpeakerStatus = try await api.request("status")
-            guard connection?.url == api.connection.url else { return }
+            guard !Task.isCancelled, connection?.url == api.connection.url else { return }
             voice = next
             status = speaker
         } catch {
+            guard !isCancelled(error), connection?.url == api.connection.url else { return }
             voice = VoiceStatus(state: "idle", available: false)
             status = nil
         }
@@ -74,8 +79,12 @@ final class SpeakerModel: ObservableObject {
         guard let api else { return }
         do {
             let result: [Message] = try await api.request("history")
-            if connection?.url == api.connection.url { messages = result }
-        } catch { self.error = error.localizedDescription }
+            guard !Task.isCancelled, connection?.url == api.connection.url else { return }
+            messages = result
+        } catch {
+            guard !isCancelled(error), connection?.url == api.connection.url else { return }
+            self.error = error.localizedDescription
+        }
     }
 
     func clearMessages() async {
@@ -90,9 +99,13 @@ final class SpeakerModel: ObservableObject {
         guard let api else { return }
         do {
             let snapshot: SettingsSnapshot = try await api.request("settings")
+            guard !Task.isCancelled, connection?.url == api.connection.url else { return }
             settings = snapshot.saved
             pendingSettings = snapshot.active != snapshot.saved
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard !isCancelled(error), connection?.url == api.connection.url else { return }
+            self.error = error.localizedDescription
+        }
     }
 
     func saveSettings(_ settings: VoiceSettings) async {
