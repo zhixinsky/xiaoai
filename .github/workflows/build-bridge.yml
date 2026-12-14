@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -55,7 +56,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Build native NAS image
+      - name: Download verified ARMv7 server
+        uses: actions/download-artifact@v4
+        with:
+          name: lx06-bridge-and-o2-server
+          github-token: ${{ github.token }}
+          run-id: 49213095361
+      - name: Build NAS image with ARMv7 runtime
         run: docker build -f deploy/synology/Dockerfile -t xiaoai-lx06-o2:amd64 .
       - name: Smoke-test server startup
         run: |
