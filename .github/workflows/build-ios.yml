@@ -26,7 +26,7 @@ jobs:
           xcodebuild -project LX06.xcodeproj -scheme LX06 -configuration Release             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/lx06-device"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/lx06-device.log"
           app="$RUNNER_TEMP/lx06-device/Build/Products/Release-iphoneos/LX06.app"
           test -x "$app/LX06"
-          lipo -verify_arch arm64 "$app/LX06"
+          lipo "$app/LX06" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Info.plist"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$app" "$RUNNER_TEMP/ipa/Payload/LX06.app"
