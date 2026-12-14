@@ -333,6 +333,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            WakePolicySection(model: model)
             if let binding = Binding($draft) {
                 Section("音箱") {
                     Stepper("拾音位移 \(binding.shift.wrappedValue)", value: binding.shift, in: 8...16)
@@ -392,6 +393,96 @@ struct SettingsView: View {
         .task {
             await model.loadSettings()
             if !Task.isCancelled { draft = model.settings }
+        }
+    }
+}
+
+
+private struct WakePolicySection: View {
+    let model: SpeakerModel
+    @State private var policy: WakePolicy?
+    @State private var saved: WakePolicy?
+    @State private var saving = false
+    @State private var unsupported = false
+    @State private var loadFailed = false
+    private let clock = TimeZone(secondsFromGMT: 0)!
+
+    var body: some View {
+        Section {
+            if let draft = Binding($policy) {
+                Picker("语音唤醒", selection: draft.mode) {
+                    Text("全天允许").tag(WakePolicy.Mode.always)
+                    Text("手动禁用").tag(WakePolicy.Mode.disabled)
+                    Text("仅在指定时段").tag(WakePolicy.Mode.scheduled)
+                }
+                .disabled(saving)
+                if draft.mode.wrappedValue == .scheduled {
+                    DatePicker("每天开始", selection: timeBinding(draft.startMinute), displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, clock)
+                        .disabled(saving)
+                    DatePicker("每天结束", selection: timeBinding(draft.endMinute), displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, clock)
+                        .disabled(saving)
+                    if !draft.wrappedValue.isValid {
+                        Text("开始和结束时间不能相同。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Button(saving ? "正在应用…" : "应用唤醒设置") {
+                    let selection = draft.wrappedValue
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            let updated = try await model.saveWakePolicy(selection)
+                            policy = updated
+                            saved = updated
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            model.error = error.localizedDescription
+                        }
+                    }
+                }
+                .disabled(saving || !draft.wrappedValue.isValid || draft.wrappedValue == saved)
+            } else if unsupported {
+                Text("请升级群晖容器以使用唤醒管理。").foregroundStyle(.secondary)
+            } else if loadFailed {
+                Button("重新加载唤醒设置") {
+                    Task { await load() }
+                }
+            } else {
+                ProgressView("正在读取唤醒设置")
+            }
+        } header: {
+            Text("唤醒管理")
+        } footer: {
+            Text("每天按群晖本地时间执行。结束时间早于开始时间时跨到次日。设置应用后立即影响新的唤醒。")
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        loadFailed = false
+        do {
+            let active = try await model.loadWakePolicy()
+            guard !Task.isCancelled else { return }
+            policy = active
+            saved = active
+        } catch ClientError.unsupported {
+            unsupported = true
+        } catch {
+            if !Task.isCancelled { loadFailed = true }
+        }
+    }
+
+    private func timeBinding(_ minute: Binding<Int>) -> Binding<Date> {
+        Binding {
+            Date(timeIntervalSince1970: TimeInterval(minute.wrappedValue * 60))
+        } set: { date in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = clock
+            minute.wrappedValue = calendar.component(.hour, from: date) * 60
+                + calendar.component(.minute, from: date)
         }
     }
 }
