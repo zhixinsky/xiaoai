@@ -147,6 +147,8 @@ bool Ax5BridgeServer::Play(const std::vector<uint8_t>& chunk, uint64_t generatio
     return false;
   }
   if (static_cast<int>(play_queue_.size()) >= output_queue_frames_) {
+    kLog->warn("bridge playback queue limit reached (chunks={}, incoming_bytes={})",
+               play_queue_.size(), chunk.size());
     return false;
   }
   const uint32_t seq = ++next_chunk_seq_;

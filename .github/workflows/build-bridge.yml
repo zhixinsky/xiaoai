@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build native NAS image
-        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:optimized-amd64 .
+        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:optimized-v2-amd64 .
       - name: Smoke-test server startup
         run: |
           config="$(mktemp -d)"
@@ -24,17 +24,17 @@ jobs:
           printf "%s\n" smoke-dashboard-password > "$config/web-password"
           chmod 600 "$config/config.ini" "$config/web-password"
           sudo chown -R 0:0 "$config"
-          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:optimized-amd64
+          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:optimized-v2-amd64
           trap 'docker logs lx06-smoke; docker rm -f lx06-smoke >/dev/null' EXIT
           timeout 30 bash -c 'until (echo >/dev/tcp/127.0.0.1/5100) 2>/dev/null; do sleep 1; done'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/)" = 401
           curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:8088/ | grep -q 'LX06 豆包'
       - name: Export image
-        run: docker save xiaoai-lx06-o2:optimized-amd64 | gzip > xiaoai-lx06-o2-optimized-amd64.tar.gz
+        run: docker save xiaoai-lx06-o2:optimized-v2-amd64 | gzip > xiaoai-lx06-o2-optimized-v2-amd64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: synology-o2-optimized-amd64
+          name: synology-o2-optimized-v2-amd64
           path: |
-            xiaoai-lx06-o2-optimized-amd64.tar.gz
+            xiaoai-lx06-o2-optimized-v2-amd64.tar.gz
           if-no-files-found: error
           compression-level: 0

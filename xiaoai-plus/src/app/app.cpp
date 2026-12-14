@@ -1621,9 +1621,11 @@ void App::LogKwsDiagnostics() {
 }
 
 void App::OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished) {
-  // The cascade bridge uses 256 ms of 24 kHz mono S16 before sending 85 ms blocks.
+  // Keep the cascade version's 256 ms startup buffer, but preserve large
+  // cloud fragments so the bridge's chunk-count limit can hold long replies.
   constexpr size_t kPrerollBytes = 12288;
-  constexpr size_t kBlockBytes = 4096;
+  constexpr size_t kMinBlockBytes = 4096;
+  constexpr size_t kMaxBlockBytes = 24576;
   const uint64_t generation = ActivePlayerGeneration();
   const bool accepting = gate_ && gate_->step() == wakeup::Step::kActive && !NativeBlocked() &&
                          !memory_switching_.load() && cue_requested_.load() == audio::SessionCue::kNone;
@@ -1644,14 +1646,14 @@ void App::OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished) {
     if (!bridge_cloud_started_ && !finished && bridge_cloud_pcm_.size() < kPrerollBytes)
       return;
     const size_t count = finished ? bridge_cloud_pcm_.size()
-                                 : bridge_cloud_pcm_.size() / kBlockBytes * kBlockBytes;
+                                 : bridge_cloud_pcm_.size() / kMinBlockBytes * kMinBlockBytes;
     ready_pcm.assign(bridge_cloud_pcm_.begin(), bridge_cloud_pcm_.begin() + count);
     bridge_cloud_pcm_.erase(bridge_cloud_pcm_.begin(), bridge_cloud_pcm_.begin() + count);
     bridge_cloud_started_ = !finished;
   }
-  for (size_t offset = 0; offset < ready_pcm.size(); offset += kBlockBytes) {
+  for (size_t offset = 0; offset < ready_pcm.size(); offset += kMaxBlockBytes) {
     if (ActivePlayerGeneration() != generation) break;
-    const auto end = std::min(offset + kBlockBytes, ready_pcm.size());
+    const auto end = std::min(offset + kMaxBlockBytes, ready_pcm.size());
     OnAudio(std::vector<uint8_t>(ready_pcm.begin() + offset, ready_pcm.begin() + end), generation);
   }
 }
