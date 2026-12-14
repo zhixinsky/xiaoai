@@ -1625,6 +1625,8 @@ void App::OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished) {
   constexpr size_t kPrerollBytes = 12288;
   constexpr size_t kBlockBytes = 4096;
   const uint64_t generation = ActivePlayerGeneration();
+  const bool accepting = gate_ && gate_->step() == wakeup::Step::kActive && !NativeBlocked() &&
+                         !memory_switching_.load() && cue_requested_.load() == audio::SessionCue::kNone;
   std::vector<uint8_t> ready_pcm;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -1633,8 +1635,7 @@ void App::OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished) {
       bridge_cloud_started_ = false;
       bridge_cloud_generation_ = generation;
     }
-    if (!gate_ || gate_->step() != wakeup::Step::kActive || NativeBlocked() ||
-        memory_switching_.load() || cue_requested_.load() != audio::SessionCue::kNone) {
+    if (!accepting) {
       bridge_cloud_pcm_.clear();
       bridge_cloud_started_ = false;
       return;
