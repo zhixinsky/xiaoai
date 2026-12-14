@@ -80,7 +80,7 @@ struct Message: Decodable {
 
 enum VoiceMode: String, CaseIterable {
     case ask, relay
-    var title: String { self == .ask ? "直接问豆包" : "让豆包转述" }
+    var title: String { self == .ask ? "直接提问" : "请助手转述" }
 }
 
 enum SenderRole: String, CaseIterable {
@@ -115,8 +115,8 @@ struct VoiceStatus: Decodable {
     var label: String {
         switch state {
         case "queued": return "录音已发送"
-        case "connecting": return "正在连接豆包"
-        case "waiting": return "豆包正在处理"
+        case "connecting": return "正在连接助手"
+        case "waiting": return "助手正在处理"
         case "speaking": return "正在音箱播报"
         case "done": return "播报完成"
         case "stopped": return "已停止回复"
