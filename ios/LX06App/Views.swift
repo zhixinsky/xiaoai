@@ -89,7 +89,12 @@ struct ConnectView: View {
 }
 
 struct TalkView: View {
+    private enum InputMode: String {
+        case voice, text
+    }
+
     @ObservedObject var model: SpeakerModel
+    @AppStorage("lx06TalkInputMode") private var inputMode: InputMode = .voice
     @State private var held = false
     @State private var typedMessage = ""
     @FocusState private var typing: Bool
@@ -139,81 +144,90 @@ struct TalkView: View {
                 .padding(16)
                 .background(.background, in: RoundedRectangle(cornerRadius: 22))
                 .disabled(model.preparing || model.recording || model.sending || model.voice.busy)
-                VStack(spacing: 17) {
-                    Text(model.recording ? "松开发送" : "按住说话")
-                        .font(.title2.weight(.semibold))
-                    Image(systemName: model.recording ? "waveform" : "mic.fill")
-                        .font(.system(size: 37, weight: .medium))
-                        .frame(width: 108, height: 108)
-                        .microphoneSurface(recording: model.recording)
-                        .opacity(model.voice.available == true || model.recording ? 1 : 0.5)
-                        .contentShape(Circle())
-                        .gesture(DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                guard !held else { return }
-                                held = true
-                                model.beginPress(mode: mode, sender: sender)
-                            }
-                            .onEnded { _ in
-                                held = false
-                                model.release(send: true)
-                            })
-                        .accessibilityLabel(model.recording ? "发送录音" : "开始录音")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction {
-                            if model.recording { model.release(send: true) }
-                            else { model.beginPress(mode: mode, sender: sender) }
-                        }
-                    Text(model.recording ? "正在录音 · 最长 15 秒" :
-                         model.preparing ? "正在准备麦克风" :
-                         model.sending ? "正在发送录音" : model.voice.label)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.updatesFrequently)
-                    if model.recording || model.preparing {
-                        Button("取消录音") { held = false; model.release(send: false) }
-                            .speakerActionStyle()
-                    } else if model.voice.busy {
-                        Button("停止回复", role: .destructive) { Task { await model.stopReply() } }
-                            .speakerActionStyle()
-                    }
+                Picker("输入方式", selection: $inputMode) {
+                    Label("语音", systemImage: "mic").tag(InputMode.voice)
+                    Label("文字", systemImage: "keyboard").tag(InputMode.text)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 36)
-                .background(.background, in: RoundedRectangle(cornerRadius: 24))
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("打字发送", systemImage: "keyboard")
-                        .font(.headline)
-                    TextField(mode == .ask ? "输入你的问题" : "输入想转述的话",
-                              text: $typedMessage, axis: .vertical)
-                        .lineLimit(2...6)
-                        .focused($typing)
-                        .padding(12)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 12))
-                    HStack {
-                        if model.voice.textInput == nil {
-                            Text("需要支持文字输入的群晖版本").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button {
-                            let draft = typedMessage
-                            Task {
-                                if await model.sendText(draft, mode: mode, sender: sender) {
-                                    if typedMessage == draft { typedMessage = "" }
-                                    typing = false
+                .pickerStyle(.segmented)
+                .disabled(model.preparing || model.recording || model.sending)
+                if inputMode == .voice {
+                    VStack(spacing: 17) {
+                        Text(model.recording ? "松开发送" : "按住说话")
+                            .font(.title2.weight(.semibold))
+                        Image(systemName: model.recording ? "waveform" : "mic.fill")
+                            .font(.system(size: 37, weight: .medium))
+                            .frame(width: 108, height: 108)
+                            .microphoneSurface(recording: model.recording)
+                            .opacity(model.voice.available == true || model.recording ? 1 : 0.5)
+                            .contentShape(Circle())
+                            .gesture(DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    guard !held else { return }
+                                    held = true
+                                    model.beginPress(mode: mode, sender: sender)
                                 }
+                                .onEnded { _ in
+                                    held = false
+                                    model.release(send: true)
+                                })
+                            .accessibilityLabel(model.recording ? "发送录音" : "开始录音")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction {
+                                if model.recording { model.release(send: true) }
+                                else { model.beginPress(mode: mode, sender: sender) }
                             }
-                        } label: {
-                            Label("发送", systemImage: "arrow.up.circle.fill").fontWeight(.semibold)
+                        Text(model.recording ? "正在录音 · 最长 15 秒" :
+                             model.preparing ? "正在准备麦克风" :
+                             model.sending ? "正在发送录音" : model.voice.label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.updatesFrequently)
+                        if model.recording || model.preparing {
+                            Button("取消录音") { held = false; model.release(send: false) }
+                                .speakerActionStyle()
+                        } else if model.voice.busy {
+                            Button("停止回复", role: .destructive) { Task { await model.stopReply() } }
+                                .speakerActionStyle()
                         }
-                        .speakerActionStyle(prominent: true)
-                        .disabled(model.voice.textInput != true || model.voice.available != true ||
-                                  model.recording || model.preparing || model.sending ||
-                                  typedMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                    .frame(maxWidth: .infinity).padding(.vertical, 36)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 24))
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("打字发送", systemImage: "keyboard")
+                            .font(.headline)
+                        TextField(mode == .ask ? "输入你的问题" : "输入想转述的话",
+                                  text: $typedMessage, axis: .vertical)
+                            .lineLimit(2...6)
+                            .focused($typing)
+                            .padding(12)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                        in: RoundedRectangle(cornerRadius: 12))
+                        HStack {
+                            if model.voice.textInput != true {
+                                Text("文字发送需要支持文字输入的群晖版本").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                let draft = typedMessage
+                                Task {
+                                    if await model.sendText(draft, mode: mode, sender: sender) {
+                                        if typedMessage == draft { typedMessage = "" }
+                                        typing = false
+                                    }
+                                }
+                            } label: {
+                                Label("发送", systemImage: "arrow.up.circle.fill").fontWeight(.semibold)
+                            }
+                            .speakerActionStyle(prominent: true)
+                            .disabled(model.voice.textInput != true || model.voice.available != true ||
+                                      model.recording || model.preparing || model.sending ||
+                                      typedMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(16)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 20))
                 }
-                .padding(16)
-                .background(.background, in: RoundedRectangle(cornerRadius: 20))
                 if let status = model.status {
                     HStack {
                         metric("今日用量", status.usage.map { $0.formatted() + " Token" } ?? "—")
@@ -228,6 +242,9 @@ struct TalkView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("喊话")
+        .onChange(of: inputMode) { _, mode in
+            if mode == .voice { typing = false }
+        }
         .refreshable { await model.refreshVoice() }
         .task {
             while !Task.isCancelled {
