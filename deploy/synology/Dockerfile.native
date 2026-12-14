@@ -8,7 +8,7 @@ COPY xiaoai-plus/toolchain/sherpa-kws-observability.patch /tmp/sherpa.patch
 RUN git clone --depth 1 --branch v1.12.25 https://github.com/k2-fsa/sherpa-onnx.git /sherpa \
     && git -C /sherpa apply --ignore-whitespace /tmp/sherpa.patch \
     && cmake -S /sherpa -B /sherpa-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sherpa \
-      -DBUILD_SHARED_LIBS=OFF -DSHERPA_ONNX_ENABLE_C_API=ON -DSHERPA_ONNX_ENABLE_BINARY=OFF \
+      -DBUILD_SHARED_LIBS=ON -DSHERPA_ONNX_ENABLE_C_API=ON -DSHERPA_ONNX_ENABLE_BINARY=OFF \
       -DSHERPA_ONNX_ENABLE_TESTS=OFF -DSHERPA_ONNX_ENABLE_PYTHON=OFF -DSHERPA_ONNX_ENABLE_TTS=OFF \
       -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=OFF -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF \
       -DSHERPA_ONNX_ENABLE_WEBSOCKET=OFF \
@@ -16,7 +16,7 @@ RUN git clone --depth 1 --branch v1.12.25 https://github.com/k2-fsa/sherpa-onnx.
 
 COPY xiaoai-plus /src
 RUN libs="/usr/lib/$(gcc -dumpmachine)" \
-    && cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_STATIC_ROOT=/opt/sherpa -DCMAKE_EXE_LINKER_FLAGS=-static \
+    && cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_STATIC_ROOT=/opt/sherpa \
       -DZLIB_STATIC_LIB="$libs/libz.a" -DSSL_STATIC_LIB="$libs/libssl.a" -DCRYPTO_STATIC_LIB="$libs/libcrypto.a" \
       -DWEBRTC_STATIC_LIB="$libs/libwebrtc_audio_processing.a" \
     && cmake --build /build --parallel 2 --target xiaoai_plus_speaker \
@@ -39,5 +39,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/lx06
+COPY --from=build /opt/sherpa/lib/ /opt/sherpa/lib/
+ENV LD_LIBRARY_PATH=/opt/sherpa/lib
 COPY --from=build /runtime/ ./
 ENTRYPOINT ["./xiaoai_plus_speaker", "-c", "/data/xiaoai-plus/config.ini"]

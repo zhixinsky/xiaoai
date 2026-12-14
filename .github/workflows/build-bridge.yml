@@ -9,48 +9,6 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      BUILD_JOBS: 2
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build ARMv7 speaker
-        run: |
-          bash xiaoai-plus/toolchain/build-sherpa-static.sh
-          bash scripts/build_ax5_split.sh
-          file xiaoai-plus/build-armv7/xiaoai_plus_speaker
-      - name: Assemble deployment package
-        shell: bash
-        run: |
-          model=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20
-          staging="$RUNNER_TEMP/lx06-package"
-          mkdir -p "$staging/assets" "$staging/keywords"
-          curl -fLsS --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$model.tar.bz2" -o "$RUNNER_TEMP/model.tar.bz2"
-          tar -xjf "$RUNNER_TEMP/model.tar.bz2" -C "$RUNNER_TEMP"
-          cp "$RUNNER_TEMP/$model/encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx" "$staging/assets/encoder.onnx"
-          cp "$RUNNER_TEMP/$model/decoder-epoch-13-avg-2-chunk-16-left-64.onnx" "$staging/assets/decoder.onnx"
-          cp "$RUNNER_TEMP/$model/joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx" "$staging/assets/joiner.onnx"
-          cp "$RUNNER_TEMP/$model/tokens.txt" "$staging/assets/tokens.txt"
-          curl -fLsS --retry 3 https://curl.se/ca/cacert.pem -o "$staging/assets/ca-certificates.crt"
-          cp xiaoai-plus/keywords/keywords_doubao_repeat_end.txt "$staging/keywords/"
-          install -m 755 xiaoai-plus/build-armv7/xiaoai_plus_speaker "$staging/"
-          tar -czf xiaoai-lx06-o2-server-armv7.tar.gz -C "$staging" xiaoai_plus_speaker assets keywords
-          {
-            echo '### Package size'
-            echo "- Archive: $(stat -c %s xiaoai-lx06-o2-server-armv7.tar.gz) bytes"
-            echo "- Extracted files: $(du -sb "$staging" | cut -f1) bytes"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lx06-bridge-and-o2-server
-          path: |
-            xiaoai-lx06-o2-server-armv7.tar.gz
-            xiaoai-plus/build-armv7/lx06_audio_bridge
-          if-no-files-found: error
-          compression-level: 0
-
   synology:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
