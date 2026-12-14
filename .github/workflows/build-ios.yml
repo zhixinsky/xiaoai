@@ -1,0 +1,60 @@
+name: Build native LX06 iOS app
+on:
+  push:
+    branches: [ios-app]
+    paths: [ios/**, .github/workflows/build-ios.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create Xcode project
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+      - name: Build for iPhone and iPad
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project LX06.xcodeproj -scheme LX06 -configuration Release             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/lx06-device"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/lx06-device.log"
+          app="$RUNNER_TEMP/lx06-device/Build/Products/Release-iphoneos/LX06.app"
+          test -x "$app/LX06"
+          lipo -verify_arch arm64 "$app/LX06"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/LX06.app"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/LX06-iOS-unsigned.ipa" Payload)
+          ditto -c -k --sequesterRsrc --keepParent "$GITHUB_WORKSPACE/ios" "$GITHUB_WORKSPACE/LX06-iOS-source.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LX06-iOS
+          path: |
+            LX06-iOS-unsigned.ipa
+            LX06-iOS-source.zip
+          if-no-files-found: error
+          compression-level: 0
+      - name: Launch on an iPhone simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          simulator=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for v in reversed(list(json.load(sys.stdin)["devices"].values())) for d in v if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$simulator"
+          xcodebuild -project LX06.xcodeproj -scheme LX06 -configuration Debug             -sdk iphonesimulator -destination "id=$simulator" -derivedDataPath "$RUNNER_TEMP/lx06-simulator"             CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/lx06-simulator.log"
+          xcrun simctl bootstatus "$simulator" -b
+          xcrun simctl status_bar "$simulator" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
+          xcrun simctl install "$simulator" "$RUNNER_TEMP/lx06-simulator/Build/Products/Debug-iphonesimulator/LX06.app"
+          xcrun simctl launch "$simulator" cn.dokor.lx06
+          sleep 3
+          xcrun simctl io "$simulator" screenshot "$GITHUB_WORKSPACE/LX06-iOS-preview.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LX06-iOS-preview
+          path: LX06-iOS-preview.png
+          if-no-files-found: error
