@@ -1,0 +1,7 @@
+services:
+  xiaoai-lx06:
+    image: xiaoai-lx06-o2:amd64
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/data/xiaoai-plus
