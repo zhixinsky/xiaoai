@@ -317,6 +317,31 @@ bool Client::EnqueueAudioBound(const BargeInController::Token& token, std::vecto
   return true;
 }
 
+bool Client::EnqueueRemoteTurn(const std::vector<uint8_t>& pcm) {
+  constexpr size_t kBytesPerSecond = 32000;
+  if (cfg_.realtime.protocol != "o2" || fresh_transport_control_ || scoped_barge_control_ ||
+      pcm.empty() || pcm.size() > 15 * kBytesPerSecond || pcm.size() % 2 != 0)
+    return false;
+  std::lock_guard<std::mutex> state(state_mu_);
+  if (session_.state() != duplex::State::kActive) return false;
+  std::lock_guard<std::mutex> queue(audio_mu_);
+  const auto chunks = (pcm.size() + kBytesPerSecond - 1) / kBytesPerSecond;
+  if (audio_queue_.size() + chunks + 1 > static_cast<size_t>(cfg_.budget.input_queue_frames))
+    return false;
+  for (size_t offset = 0; offset < pcm.size(); offset += kBytesPerSecond) {
+    const auto end = std::min(offset + kBytesPerSecond, pcm.size());
+    AudioItem item;
+    item.pcm.assign(pcm.begin() + offset, pcm.begin() + end);
+    audio_queue_bytes_ += item.pcm.size();
+    audio_queue_.push_back(std::move(item));
+  }
+  AudioItem commit;
+  commit.smart_commit = true;
+  audio_queue_.push_back(std::move(commit));
+  audio_cv_.notify_one();
+  return true;
+}
+
 bool Client::CommitUserTurn() {
   std::lock_guard<std::mutex> state(state_mu_);
   if(cfg_.realtime.protocol!="o2" || session_.state()!=duplex::State::kActive ||

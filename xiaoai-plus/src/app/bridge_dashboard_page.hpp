@@ -2,6 +2,35 @@
 
 namespace xiaoai_plus::app {
 
+inline constexpr char kBridgeRemoteMicScript[] = R"JS(
+class Lx06Recorder extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.frame = new Float32Array(1024);
+    this.used = 0;
+    this.port.onmessage = () => {
+      if (this.used) this.port.postMessage(this.frame.slice(0, this.used));
+      this.port.postMessage('ended');
+      this.used = 0;
+    };
+  }
+  process(inputs) {
+    const input = inputs[0]?.[0];
+    if (!input) return true;
+    for (const sample of input) {
+      this.frame[this.used++] = sample;
+      if (this.used === this.frame.length) {
+        this.port.postMessage(this.frame, [this.frame.buffer]);
+        this.frame = new Float32Array(1024);
+        this.used = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('lx06-recorder', Lx06Recorder);
+)JS";
+
 inline constexpr char kBridgeDashboardPage[] = R"HTML(<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -41,8 +70,13 @@ dl{margin:0}dl div{display:flex;justify-content:space-between;gap:14px;padding:1
 .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.fields label{display:grid;gap:5px;color:var(--ink);font-weight:650}.fields .wide{grid-column:1/-1}
 input,textarea{width:100%;border:1px solid #b8cbd1;background:#fcfefe;color:var(--ink);border-radius:9px;padding:9px 10px;min-height:42px}
 textarea{min-height:112px;resize:vertical}.form-actions{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin-top:17px}.form-actions .notice{margin:0}
+.talk-panel{text-align:center;padding:32px 18px}.talk-panel .sub{max-width:35rem;margin:8px auto 20px}
+.ptt{min-height:60px;width:min(100%,260px);touch-action:none;user-select:none;-webkit-user-select:none}
+.ptt.recording{background:#a33b26;border-color:#a33b26}.talk-secondary{display:flex;justify-content:center;gap:10px;margin-top:12px}
+.talk-message{min-height:26px;margin-top:15px;font-weight:600}
+
 @media(max-width:720px){.layout{display:block}aside{padding:15px 16px 8px;border-right:0;border-bottom:1px solid var(--line)}.brand{font-size:17px}.mark{width:31px;height:31px}
-nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:13px}nav button{text-align:center;padding:9px 4px;min-height:42px}
+nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:13px}nav button{text-align:center;padding:9px 4px;min-height:42px}
 main{padding:22px 14px 36px}header{margin-bottom:17px}.metrics{gap:7px;margin-bottom:14px}.metric{padding:9px}.metric strong{font-size:17px}
 .panel{padding:15px}.panel-head{gap:7px}.messages{max-height:55vh}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:360px){.fields{grid-template-columns:minmax(0,1fr)}.status{padding:5px 7px}}
@@ -54,6 +88,7 @@ main{padding:22px 14px 36px}header{margin-bottom:17px}.metrics{gap:7px;margin-bo
   <div class="brand"><span class="mark" aria-hidden="true">LX</span>LX06 豆包</div>
   <nav aria-label="页面">
     <button data-tab="history" aria-current="page">对话记录</button>
+    <button data-tab="talk">手机喊话</button>
     <button data-tab="diagnostics">运行诊断</button>
     <button data-tab="configuration">设置</button>
   </nav>
@@ -70,6 +105,14 @@ main{padding:22px 14px 36px}header{margin-bottom:17px}.metrics{gap:7px;margin-bo
     <div class="panel-head"><div><h2>最近消息</h2><small>仅保留本次运行的最近 60 条文字</small></div><button class="ghost" id="clear" disabled>清空</button></div>
     <div class="messages" id="messages"><p class="empty">正在读取对话记录</p></div>
     <p class="notice" id="history-message" role="status"></p>
+  </section>
+  <section id="talk" class="panel talk-panel" hidden>
+    <h2>对家里的音箱说</h2>
+    <p class="sub">按住说话，松开发送。豆包的回复会在 LX06 播放，每段最多 15 秒。</p>
+    <button class="primary ptt" id="push-to-talk" type="button" disabled>按住说话</button>
+    <div class="talk-secondary"><button class="ghost" id="cancel-voice" type="button" disabled>取消录音</button>
+    <button class="ghost" id="stop-voice" type="button" disabled>停止回复</button></div>
+    <p id="talk-message" class="talk-message" role="status">正在查看音箱状态</p>
   </section>
   <section id="diagnostics" class="panel" hidden>
     <div class="panel-head"><h2>桥接状态</h2></div>
@@ -99,6 +142,7 @@ const save = byId('save');
 let tab = 'history', rendered = '', clearing = false, historyRevision = 0;
 const subtitles = {
   history: '查看音箱最近识别的提问和豆包回复',
+  talk: '用手机提问，让豆包在 LX06 上回答',
   diagnostics: '查看本次运行的唤醒与音频传输情况',
   configuration: '设置保存后，下次重启服务时生效'
 };
@@ -112,6 +156,8 @@ for (const button of document.querySelectorAll('nav button')) {
     write('title', button.textContent);
     write('subtitle', subtitles[tab]);
     if (tab === 'history') refreshHistory();
+    if (tab === 'talk') refreshTalk();
+    else if (capture) finishRecording(false);
   };
 }
 async function get(path) {
@@ -225,6 +271,175 @@ form.onsubmit = async event => {
   finally { save.disabled = false; }
 };
 refreshStatus(); refreshHistory(); loadSettings();
+
+const pushToTalk = byId('push-to-talk');
+const cancelVoice = byId('cancel-voice');
+const stopVoice = byId('stop-voice');
+const authHeader = {'X-LX06-Settings':'remote-voice'};
+const recordingLimit = 15;
+const securelyRecordable = isSecureContext && !!navigator.mediaDevices?.getUserMedia &&
+  typeof AudioWorkletNode !== 'undefined';
+const remoteStates = {
+  queued:'录音已发送', connecting:'正在连接豆包', waiting:'豆包正在处理',
+  speaking:'正在 LX06 播报', done:'播报完成', stopped:'已停止',
+  failed:'这次没有完成，请重试'
+};
+const remoteBusy = new Set(['queued','connecting','waiting','speaking']);
+let capture = null, sending = false, available = false, remoteState = 'idle';
+let localNotice = '', noticeUntil = 0;
+function renderTalk() {
+  const busy = remoteBusy.has(remoteState);
+  pushToTalk.disabled = !capture && (!securelyRecordable || !available || busy || sending);
+  pushToTalk.classList.toggle('recording', !!capture?.node && !capture.finishing);
+  pushToTalk.textContent = capture?.node && !capture.finishing ? '松开发送' :
+    capture ? '正在打开麦克风' : sending ? '正在发送' : '按住说话';
+  cancelVoice.disabled = !capture || capture.finishing;
+  stopVoice.disabled = !busy;
+  write('talk-message', !securelyRecordable ? '请从 HTTPS 页面打开手机麦克风。' :
+    capture?.node && !capture.finishing ? '正在录音 · 最多 15 秒' :
+    capture ? '正在准备录音' : sending ? '正在发送录音' :
+    Date.now() < noticeUntil ? localNotice :
+    remoteStates[remoteState] || (available ? '音箱就绪' : '音箱忙或暂不可用'));
+}
+function notice(text) {
+  localNotice = text;
+  noticeUntil = Date.now() + 4500;
+  renderTalk();
+}
+async function refreshTalk() {
+  try {
+    const result = await get('/api/remote-voice');
+    remoteState = result.state;
+    available = result.available;
+    renderTalk();
+  } catch {
+    available = false;
+    notice('暂时无法连接控制台。');
+  }
+}
+async function beginRecording() {
+  if (capture || sending || !securelyRecordable || !available || remoteBusy.has(remoteState)) return;
+  const item = {context:null,stream:null,node:null,parts:[],samples:0,timer:null,
+                finishing:false,accept:false,resolveEnd:null};
+  capture = item;
+  noticeUntil = 0;
+  renderTalk();
+  try {
+    item.context = new AudioContext();
+    await item.context.resume();
+    if (item.finishing) return;
+    item.stream = await navigator.mediaDevices.getUserMedia({
+      audio:{channelCount:{ideal:1},echoCancellation:true,noiseSuppression:true},video:false
+    });
+    if (item.finishing) { item.stream.getTracks().forEach(track => track.stop()); return; }
+    await item.context.audioWorklet.addModule('/remote-mic.js');
+    if (item.finishing) return;
+    item.node = new AudioWorkletNode(item.context, 'lx06-recorder', {channelCount:1});
+    item.source = item.context.createMediaStreamSource(item.stream);
+    item.mute = item.context.createGain();
+    item.mute.gain.value = 0;
+    item.node.port.onmessage = event => {
+      if (event.data === 'ended') { if (item.resolveEnd) item.resolveEnd(); return; }
+      const remaining = item.context.sampleRate * recordingLimit - item.samples;
+      if (remaining <= 0 || (item.finishing && !item.accept)) return;
+      const block = event.data.length > remaining ? event.data.slice(0,remaining) : event.data;
+      item.parts.push(block);
+      item.samples += block.length;
+      if (item.samples >= item.context.sampleRate * recordingLimit && !item.finishing) finishRecording(true);
+    };
+    item.source.connect(item.node).connect(item.mute).connect(item.context.destination);
+    item.timer = setTimeout(() => finishRecording(true), recordingLimit * 1000);
+    renderTalk();
+  } catch {
+    if (!item.finishing) {
+      await finishRecording(false);
+      notice('无法打开麦克风，请检查浏览器权限。');
+    }
+  }
+}
+function pcm16(item) {
+  const input = new Float32Array(item.samples);
+  let cursor = 0;
+  for (const part of item.parts) { input.set(part,cursor); cursor += part.length; }
+  const ratio = item.context.sampleRate / 16000;
+  const count = Math.min(240000, Math.floor(input.length / ratio));
+  const data = new DataView(new ArrayBuffer(count * 2));
+  for (let i = 0; i < count; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let index = start; index < end; index++) sum += input[index];
+    const sample = Math.max(-1, Math.min(1, sum / (end - start)));
+    data.setInt16(i * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+  }
+  return data.buffer;
+}
+async function finishRecording(send) {
+  const item = capture;
+  if (!item || item.finishing) return;
+  item.finishing = true;
+  item.accept = send;
+  clearTimeout(item.timer);
+  if (item.source) item.source.disconnect();
+  if (item.stream) item.stream.getTracks().forEach(track => track.stop());
+  if (item.node && send) {
+    await new Promise(resolve => {
+      item.resolveEnd = resolve;
+      item.node.port.postMessage('flush');
+      setTimeout(resolve, 250);
+    });
+  }
+  const body = send && item.node ? pcm16(item) : null;
+  if (item.node) { item.node.disconnect(); item.node.port.close(); }
+  if (item.context && item.context.state !== 'closed') void item.context.close().catch(() => {});
+  capture = null;
+  if (!send) { notice('已取消录音。'); return; }
+  if (!body || body.byteLength < 6400) {
+    notice('录音太短，请按住后再说。'); return;
+  }
+  sending = true;
+  renderTalk();
+  try {
+    const response = await fetch('/api/remote-voice', {method:'POST',
+      headers:{...authHeader,'Content-Type':'application/octet-stream'},body});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '发送失败。');
+    remoteState = result.state;
+    available = false;
+  } catch (error) { notice(error.message || '发送失败。'); }
+  finally { sending = false; renderTalk(); refreshTalk(); }
+}
+pushToTalk.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  event.preventDefault();
+  pushToTalk.setPointerCapture(event.pointerId);
+  beginRecording();
+};
+pushToTalk.onpointerup = event => { if (event.isPrimary) finishRecording(true); };
+pushToTalk.onpointercancel = () => finishRecording(false);
+pushToTalk.onlostpointercapture = () => finishRecording(false);
+pushToTalk.onkeydown = event => {
+  if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+    event.preventDefault(); beginRecording();
+  }
+};
+pushToTalk.onkeyup = event => {
+  if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); finishRecording(true); }
+};
+cancelVoice.onclick = () => finishRecording(false);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) finishRecording(false);
+});
+stopVoice.onclick = async () => {
+  try {
+    const response = await fetch('/api/remote-voice/stop', {method:'POST',headers:authHeader});
+    if (!response.ok) throw new Error();
+    remoteState = (await response.json()).state;
+    renderTalk();
+  } catch { notice('停止失败，请重试。'); }
+};
+setInterval(() => { if (!document.hidden && tab === 'talk') refreshTalk(); }, 1500);
+
 setInterval(() => {
   if (!document.hidden) { refreshStatus(); if (tab === 'history') refreshHistory(); }
 }, 5000);

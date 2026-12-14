@@ -99,6 +99,10 @@ class App {
   void LogKwsDiagnostics();
   void OnAudio(const std::vector<uint8_t>& chunk, uint64_t generation = 0);
   void StartBridgeDashboard();
+  bool QueueRemoteVoice(std::vector<uint8_t> pcm);
+  void RunRemoteVoice(std::vector<uint8_t> pcm);
+  void FinishRemoteVoice(const char* reason, uint64_t revision);
+  const char* RemoteVoiceStatus() const;
   void RecordDashboardMessage(bool from_user, const std::string& text);
   void OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished);
   void OnPlaybackChunkProcessed(bool success);
@@ -298,6 +302,12 @@ class App {
   std::condition_variable control_cv_;
   bool control_stop_{false};
   bool close_requested_{false};
+  enum class RemoteVoiceState { kIdle, kQueued, kConnecting, kWaiting, kSpeaking, kDone, kStopped, kFailed };
+  std::atomic<RemoteVoiceState> remote_voice_state_{RemoteVoiceState::kIdle};
+  std::atomic<bool> remote_voice_owns_input_{false};
+  std::atomic<uint64_t> remote_voice_revision_{0};
+  std::vector<uint8_t> remote_voice_pending_;
+  uint64_t remote_voice_drain_{0};
   bool rephrase_requested_{false};
   std::string rephrase_text_{"请再说一次。"};
   bool start_requested_{false};

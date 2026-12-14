@@ -43,9 +43,9 @@ bool Gate::IsAiSpeaking() const {
   return step_ == Step::kActive && is_ai_speaking_;
 }
 
-Gate::WakeCommit Gate::CommitWakeup(const std::string& keyword) {
+Gate::WakeCommit Gate::CommitWakeup(const std::string& keyword, bool idle_only) {
   std::lock_guard<std::mutex> lock(mu_);
-  if (closed_ || cleanup_revision_ || (step_ == Step::kActive && !is_ai_speaking_)) return {};
+  if (closed_ || cleanup_revision_ || (step_ == Step::kActive && (idle_only || !is_ai_speaking_))) return {};
   WakeCommit result{++wake_revision_, step_ == Step::kActive, "local_kws: " + keyword};
   if (step_ == Step::kIdle) {
     user_turn_open_ = false;
@@ -101,9 +101,9 @@ void Gate::Activate(const std::string& reason) {
   }
 }
 
-Gate::DisarmCommit Gate::CommitDisarm(const std::string& reason) {
+Gate::DisarmCommit Gate::CommitDisarm(const std::string& reason, uint64_t expected_revision) {
   std::lock_guard<std::mutex> lock(mu_);
-  if (closed_ || step_ == Step::kIdle) return {};
+  if (closed_ || step_ == Step::kIdle || (expected_revision && wake_revision_ != expected_revision)) return {};
   step_=Step::kIdle;is_ai_speaking_=false;
   ++timeout_epoch_;timeout_cv_.notify_all();
   return {++wake_revision_,reason};

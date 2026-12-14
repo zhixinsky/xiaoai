@@ -65,6 +65,7 @@ class Client {
   // preceding audio frames have been sent in order.
   bool EndInputTurn();
   bool CommitUserTurn();
+  bool EnqueueRemoteTurn(const std::vector<uint8_t>& pcm);
   bool SendSayHello(const std::string& override_text = "");
   void SetPlaybackActive(bool active, bool interrupted = false);
   void RecoverStalledPlayback();

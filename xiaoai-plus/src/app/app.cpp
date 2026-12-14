@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <csignal>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -307,10 +308,16 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
   callbacks.on_set_ai_speaking = [this](bool speaking) { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnSetAiSpeaking(speaking); };
   callbacks.on_asr_turn = [this](const realtime::duplex::Event& event) {
     std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_);
-    if(legacy_effects_live_.load())OnSmartTurn(event);
+    if(legacy_effects_live_.load() && !remote_voice_owns_input_.load())OnSmartTurn(event);
   };
   callbacks.on_asr_final = [this](const std::string& text) { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnAsrFinal(text); };
-  callbacks.on_asr_empty = [this]() { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load()){UplinkLevelEvent(2);gate_->SetUserTurnOpen(false);} };
+  callbacks.on_asr_empty = [this]() {
+    std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_);
+    if (!legacy_effects_live_.load()) return;
+    const auto revision = remote_voice_revision_.load();
+    if (revision) FinishRemoteVoice("remote_no_speech", revision);
+    else { UplinkLevelEvent(2); gate_->SetUserTurnOpen(false); }
+  };
   callbacks.on_user_activity = [this]() { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnUserActivity(); };
   callbacks.on_session_closed = [this](const std::string& reason) { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnSessionClosed(reason); };
   callbacks.on_chat_ended = [this]() { std::lock_guard<std::recursive_mutex> fence(transport_effect_mu_); if(legacy_effects_live_.load())OnChatEnded(); };
@@ -430,6 +437,14 @@ void App::EndLocalConversation(const char* reason) {
   gate_->Disarm(reason);
 }
 void App::AfterDisarm(const std::string& reason) {
+    const bool remote = remote_voice_revision_.exchange(0) != 0;
+    if (remote) {
+      if (reason != "remote_voice_done") InterruptPlayback();
+      remote_voice_state_.store(reason == "remote_voice_done" ? RemoteVoiceState::kDone :
+                                reason == "remote_voice_stopped" || reason == "native_wake" ||
+                                reason == "user_exit" ? RemoteVoiceState::kStopped : RemoteVoiceState::kFailed);
+    }
+
     const bool native_takeover = (reason == "native_wake" || reason == "native_xiaoai_active" || reason == "native_xiaoai_wake");
     if (native_takeover) LedNativeTakeover();
     else SetLed(LedMode::kOff);
@@ -451,6 +466,7 @@ void App::AfterDisarm(const std::string& reason) {
     session_ready_.store(false);
     {std::lock_guard<std::mutex> lock(wake_audio_mu_); wake_audio_buf_.clear();}
     QueueSessionClose();
+    if (remote) remote_voice_owns_input_.store(false);
 }
 void App::AfterDisarmScoped(const std::string& reason,uint64_t revision) {
   {
@@ -1437,6 +1453,7 @@ void App::OnBridgeAudioUp(const std::vector<uint8_t>& pcm_3ch,
 }
 
 void App::ProcessPreparedAudio(bool /*ref_playing*/) {
+  if (remote_voice_owns_input_.load()) return;
   if (cfg_.wakeup.kws_agc) {
     kws_agc_.Process(reinterpret_cast<int16_t*>(kws_mono_buf_.data()),
                      kws_mono_buf_.size() / sizeof(int16_t));
@@ -1769,6 +1786,11 @@ void App::OnPlaybackChunkProcessed(bool success) {
 
 void App::OnSetAiSpeaking(bool is_speaking) {
   if (is_speaking) {
+    if (remote_voice_revision_.load()) {
+      auto state = RemoteVoiceState::kWaiting;
+      remote_voice_state_.compare_exchange_strong(state, RemoteVoiceState::kSpeaking);
+      gate_->SetUserTurnOpen(false);
+    }
     const auto start = pending_wake_ms_.exchange(0);
     if (start > 0) {
       const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1814,7 +1836,7 @@ void App::OnAsrFinal(const std::string& text) {
     kLog->info("identity input text={}",memory::IdentityLogText(text));
   if (gate_ && gate_->step() == wakeup::Step::kActive) {
     RecordDashboardMessage(true, text);
-    gate_->SetUserTurnOpen(false);
+    if (!remote_voice_owns_input_.load()) gate_->SetUserTurnOpen(false);
     gate_->RefreshTimeout();
     if (!MatchedExitCommand(text)) SetLed(LedMode::kThink);
     const int direction = audio::VolumeControl::Command(text);
@@ -2006,6 +2028,14 @@ void App::MaybeStartNextTurnWindow() {
     }
   }
   if (ready && gate_ && gate_->step() == wakeup::Step::kActive) {
+    if (const auto revision = remote_voice_revision_.load()) {
+      {
+        std::lock_guard<std::mutex> lock(control_mu_);
+        if (remote_voice_revision_.load() == revision) remote_voice_drain_ = revision;
+      }
+      control_cv_.notify_one();
+      return;
+    }
     UplinkLevelEvent(0);
     gate_->RefreshTimeout();
     SetLed(LedMode::kListen);
@@ -2113,6 +2143,83 @@ void App::QueueSessionStart(const KwsTicket& ticket) {
   control_cv_.notify_one();
 }
 
+bool App::QueueRemoteVoice(std::vector<uint8_t> pcm) {
+  if (!running_.load() || stopping_.load() || !bridge_server_ ||
+      !bridge_server_->ClientConnected() || cfg_.memory.enabled || NativeBlocked() || !client_)
+    return false;
+  {
+    std::lock_guard<std::mutex> lock(control_mu_);
+    if (control_stop_ || remote_voice_owns_input_.load() || !remote_voice_pending_.empty())
+      return false;
+    // Mute room input before the gate becomes active.
+    remote_voice_owns_input_.store(true);
+    const auto wake = gate_->CommitWakeup("phone", true);
+    if (!wake) {
+      remote_voice_owns_input_.store(false);
+      return false;
+    }
+    remote_voice_revision_.store(wake.revision);
+    remote_voice_state_.store(RemoteVoiceState::kQueued);
+    gate_->SetUserTurnOpen(true);
+    remote_voice_pending_ = std::move(pcm);
+  }
+  control_cv_.notify_one();
+  return true;
+}
+
+void App::FinishRemoteVoice(const char* reason, uint64_t revision) {
+  if (!revision) return;
+  gate_->DispatchDisarm(gate_->CommitDisarm(reason, revision));
+}
+
+void App::RunRemoteVoice(std::vector<uint8_t> pcm, uint64_t revision) {
+  const auto current = [this, revision] {
+    return revision && remote_voice_revision_.load() == revision &&
+           gate_->IsWakeCurrent({revision, false, {}}) && !stopping_.load();
+  };
+  if (!current()) return;
+  if (NativeBlocked() || !bridge_server_->ClientConnected()) {
+    FinishRemoteVoice("remote_voice_unavailable", revision);
+    return;
+  }
+  auto queued = RemoteVoiceState::kQueued;
+  if (!remote_voice_state_.compare_exchange_strong(queued, RemoteVoiceState::kConnecting)) return;
+  exit_echo_guard_.Reset();
+  session_ready_.store(false);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    ResetFarewellStateLocked();
+    is_ai_speaking_ = false;
+    stream_audio_done_ = false;
+    turn_complete_pending_ = false;
+    exit_after_playback_ = false;
+  }
+  InterruptPlayback();
+  SetLed(LedMode::kThink);
+  if (!client_->StartSession(std::chrono::seconds(12))) {
+    FinishRemoteVoice("remote_voice_session_failed", revision);
+    return;
+  }
+  if (!current()) return;
+  session_ready_.store(true);
+  auto connecting = RemoteVoiceState::kConnecting;
+  if (!remote_voice_state_.compare_exchange_strong(connecting, RemoteVoiceState::kWaiting)) return;
+  if (!client_->EnqueueRemoteTurn(pcm)) FinishRemoteVoice("remote_voice_send_failed", revision);
+}
+
+const char* App::RemoteVoiceStatus() const {
+  switch (remote_voice_state_.load()) {
+    case RemoteVoiceState::kQueued: return "queued";
+    case RemoteVoiceState::kConnecting: return "connecting";
+    case RemoteVoiceState::kWaiting: return "waiting";
+    case RemoteVoiceState::kSpeaking: return "speaking";
+    case RemoteVoiceState::kDone: return "done";
+    case RemoteVoiceState::kStopped: return "stopped";
+    case RemoteVoiceState::kFailed: return "failed";
+    default: return "idle";
+  }
+}
+
 void App::ControlLoop() {
   while (true) {
     bool do_close = false;
@@ -2122,6 +2229,8 @@ void App::ControlLoop() {
     std::string repeat_message;
     bool do_barge = false, do_capture_restart = false;
     std::optional<memory::Action> memory_action;
+    std::vector<uint8_t> remote_audio;
+    uint64_t remote_revision = 0, remote_drain = 0;
     {
       std::unique_lock<std::mutex> lock(control_mu_);
       control_cv_.wait(lock, [this] {
@@ -2130,9 +2239,12 @@ void App::ControlLoop() {
           std::lock_guard<std::mutex> playback(mu_);
           memory_ready=!reply_pending_ && !is_ai_speaking_ && pending_playback_chunks_==0;
         }
-        return control_stop_ || close_requested_ || start_requested_ || rephrase_requested_ || barge_requested_ || capture_restart_requested_ || memory_ready || cue_requested_.load()!=audio::SessionCue::kNone;
+        return control_stop_ || close_requested_ || start_requested_ || rephrase_requested_ || barge_requested_ || capture_restart_requested_ || memory_ready || cue_requested_.load()!=audio::SessionCue::kNone || !remote_voice_pending_.empty() || remote_voice_drain_;
       });
       if (control_stop_) return;
+      remote_audio.swap(remote_voice_pending_);
+      remote_revision = remote_voice_revision_.load();
+      remote_drain = std::exchange(remote_voice_drain_, 0);
       do_close = close_requested_;
       do_start = start_requested_;start_ticket=start_ticket_;start_ticket_={};
       do_rephrase=rephrase_requested_;rephrase_requested_=false;
@@ -2277,6 +2389,11 @@ void App::ControlLoop() {
         if(memory_)(void)memory_->RetireTransportResume(old);
       }
       (void)client_->FinishSession(std::chrono::seconds(4));
+    }
+    if (!remote_audio.empty()) RunRemoteVoice(std::move(remote_audio), remote_revision);
+    if (remote_drain && remote_drain == remote_voice_revision_.load()) {
+      const bool drained = ActivePlayerDrain(ActivePlayerGeneration(), std::chrono::seconds(5));
+      FinishRemoteVoice(drained ? "remote_voice_done" : "remote_voice_playback_failed", remote_drain);
     }
     if(do_rephrase && !stopping_.load() && !NativeBlocked()) {
       InvalidateKws();

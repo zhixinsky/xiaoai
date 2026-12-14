@@ -40,7 +40,7 @@ class Gate {
     explicit operator bool() const { return revision != 0; }
   };
   // Pure state transition: no App hook/model/network effects under caller fence.
-  WakeCommit CommitWakeup(const std::string& keyword);
+  WakeCommit CommitWakeup(const std::string& keyword, bool idle_only = false);
   bool IsWakeCurrent(const WakeCommit&) const;
   void CancelWakeup(const WakeCommit&);
   struct DisarmCommit {
@@ -48,7 +48,7 @@ class Gate {
     std::string reason;
     explicit operator bool() const { return revision != 0; }
   };
-  DisarmCommit CommitDisarm(const std::string& reason);
+  DisarmCommit CommitDisarm(const std::string& reason, uint64_t expected_revision = 0);
   bool IsDisarmCurrent(const DisarmCommit&) const;
   void DispatchDisarm(const DisarmCommit&);
   bool ClaimDisarmCleanup(const DisarmCommit&);

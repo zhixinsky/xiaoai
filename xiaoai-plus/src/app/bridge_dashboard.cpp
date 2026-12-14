@@ -82,6 +82,61 @@ void App::StartBridgeDashboard() {
       response->headers["WWW-Authenticate"] = "Basic realm=\"LX06\"";
       return response;
     }
+    if (request->uri == "/remote-mic.js" && request->method == "GET") {
+      response->statusCode = 200;
+      response->description = "OK";
+      response->headers["Content-Type"] = "text/javascript; charset=utf-8";
+      response->body = kBridgeRemoteMicScript;
+      return response;
+    }
+    if (request->uri == "/api/remote-voice" ||
+        request->uri == "/api/remote-voice/stop") {
+      response->headers["Content-Type"] = "application/json; charset=utf-8";
+      if (request->method == "GET" && request->uri == "/api/remote-voice") {
+        response->statusCode = 200;
+        response->description = "OK";
+        const bool available = bridge_server_->ClientConnected() && !NativeBlocked() &&
+            gate_->step() == wakeup::Step::kIdle && !remote_voice_owns_input_.load() &&
+            !cfg_.memory.enabled;
+        response->body = nlohmann::json{{"state", RemoteVoiceStatus()}, {"available", available}}.dump();
+        return response;
+      }
+      if (request->method == "POST") {
+        const auto action = request->headers.find("X-LX06-Settings");
+        if (action == request->headers.end() || action->second != "remote-voice") {
+          response->statusCode = 403;
+          response->description = "Forbidden";
+          return response;
+        }
+        if (request->uri == "/api/remote-voice/stop") {
+          const auto revision = remote_voice_revision_.load();
+          if (revision) FinishRemoteVoice("remote_voice_stopped", revision);
+          response->statusCode = 200;
+          response->description = "OK";
+          response->body = nlohmann::json{{"state", RemoteVoiceStatus()}}.dump();
+          return response;
+        }
+        const auto content_type = request->headers.find("Content-Type");
+        if (content_type == request->headers.end() || content_type->second != "application/octet-stream" ||
+            request->body.size() < 6400 || request->body.size() > 480000 || request->body.size() % 2) {
+          response->statusCode = 400;
+          response->description = "Bad Request";
+          response->body = R"({"error":"录音须为 0.2 至 15 秒的 16 kHz 单声道 PCM。"})";
+          return response;
+        }
+        std::vector<uint8_t> pcm(request->body.begin(), request->body.end());
+        if (!QueueRemoteVoice(std::move(pcm))) {
+          response->statusCode = 409;
+          response->description = "Conflict";
+          response->body = R"({"error":"音箱正在使用或暂不可用，请稍后再发。"})";
+          return response;
+        }
+        response->statusCode = 202;
+        response->description = "Accepted";
+        response->body = R"({"state":"queued"})";
+        return response;
+      }
+    }
     if (request->uri == "/api/history") {
       response->headers["Content-Type"] = "application/json; charset=utf-8";
       if (request->method == "GET") {
@@ -192,8 +247,9 @@ void App::StartBridgeDashboard() {
     response->headers["Content-Type"] = "text/html; charset=utf-8";
     response->headers["Referrer-Policy"] = "no-referrer";
     response->headers["Content-Security-Policy"] =
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
         "connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+    response->headers["Permissions-Policy"] = "microphone=(self), camera=()";
     response->body = kBridgeDashboardPage;
     return response;
   });
