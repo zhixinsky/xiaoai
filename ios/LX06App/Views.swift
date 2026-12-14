@@ -1,0 +1,268 @@
+import SwiftUI
+
+extension Color {
+    static let bridgeAccent = Color(red: 0.10, green: 0.44, blue: 0.43)
+}
+
+struct ConnectView: View {
+    @ObservedObject var model: SpeakerModel
+    @State private var address = "https://mi.dokor.cn"
+    @State private var username = "admin"
+    @State private var password = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Image(systemName: "hifispeaker.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(Color.bridgeAccent)
+                    .frame(width: 70, height: 70)
+                    .background(Color.bridgeAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 21))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("连接家中音箱").font(.largeTitle.bold())
+                    Text("输入 LX06 控制台的地址和登录信息。").foregroundStyle(.secondary)
+                }
+                VStack(spacing: 0) {
+                    TextField("HTTPS 地址", text: $address)
+                        .textContentType(.URL).keyboardType(.URL)
+                    Divider().padding(.vertical, 12)
+                    TextField("用户名", text: $username).textContentType(.username)
+                    Divider().padding(.vertical, 12)
+                    SecureField("控制台密码", text: $password).textContentType(.password)
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(16)
+                .background(.background, in: RoundedRectangle(cornerRadius: 20))
+                Button {
+                    Task {
+                        await model.connect(address: address, username: username, password: password)
+                        if model.connection != nil { password = "" }
+                    }
+                } label: {
+                    Group {
+                        if model.connecting { ProgressView().tint(.white) }
+                        else { Text("连接音箱").fontWeight(.semibold) }
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 7)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(password.isEmpty || model.connecting)
+            }
+            .frame(maxWidth: 460)
+            .padding(24)
+            .padding(.top, 54)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+struct TalkView: View {
+    @ObservedObject var model: SpeakerModel
+    @State private var held = false
+    @AppStorage("lx06VoiceMode") private var mode: VoiceMode = .ask
+    @AppStorage("lx06SenderRole") private var sender: SenderRole = .father
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack(spacing: 14) {
+                    Image(systemName: "hifispeaker.fill")
+                        .font(.title2).foregroundStyle(Color.bridgeAccent)
+                        .frame(width: 48, height: 48)
+                        .background(Color.bridgeAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 15))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("家中音箱").font(.headline)
+                        Text("LX06 · 豆包").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Label(model.status?.connected == true ? "在线" : "未连接",
+                          systemImage: "circle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(model.status?.connected == true ? Color.bridgeAccent : .secondary)
+                        .labelStyle(.titleOnly)
+                }
+                .padding(16)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22))
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("喊话模式", selection: $mode) {
+                        ForEach(VoiceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if mode == .relay {
+                        Picker("我的身份", selection: $sender) {
+                            ForEach(SenderRole.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        Text("豆包会用你的身份转达录音里的话。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("向豆包提问，让它在家中音箱回答。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(16)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22))
+                .disabled(model.preparing || model.recording || model.sending || model.voice.busy)
+                VStack(spacing: 17) {
+                    Text(model.recording ? "松开发送" : "按住说话")
+                        .font(.title2.weight(.semibold))
+                    Image(systemName: model.recording ? "waveform" : "mic.fill")
+                        .font(.system(size: 37, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 114, height: 114)
+                        .background(model.recording ? Color.red : Color.bridgeAccent, in: Circle())
+                        .padding(10)
+                        .background(Color.bridgeAccent.opacity(0.11), in: Circle())
+                        .opacity(model.voice.available == true || model.recording ? 1 : 0.5)
+                        .contentShape(Circle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                guard !held else { return }
+                                held = true
+                                model.beginPress(mode: mode, sender: sender)
+                            }
+                            .onEnded { _ in
+                                held = false
+                                model.release(send: true)
+                            })
+                        .accessibilityLabel(model.recording ? "发送录音" : "开始录音")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            if model.recording { model.release(send: true) }
+                            else { model.beginPress(mode: mode, sender: sender) }
+                        }
+                    Text(model.recording ? "正在录音 · 最长 15 秒" :
+                         model.preparing ? "正在准备麦克风" :
+                         model.sending ? "正在发送录音" : model.voice.label)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    if model.recording || model.preparing {
+                        Button("取消录音") { held = false; model.release(send: false) }
+                            .buttonStyle(.bordered)
+                    } else if model.voice.busy {
+                        Button("停止回复", role: .destructive) { Task { await model.stopReply() } }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 36)
+                .background(.background, in: RoundedRectangle(cornerRadius: 24))
+                if let status = model.status {
+                    HStack {
+                        metric("今日用量", status.usage.map { $0.formatted() + " Token" } ?? "—")
+                        Divider()
+                        metric("唤醒到首音", status.latency.map { "\($0) ms" } ?? "—")
+                    }
+                    .padding(16)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 20))
+                }
+            }
+            .frame(maxWidth: 600).padding(20).frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("喊话")
+        .refreshable { await model.refreshVoice() }
+        .task {
+            while !Task.isCancelled {
+                await model.refreshVoice()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .onDisappear { held = false; model.release(send: false) }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct HistoryView: View {
+    @ObservedObject var model: SpeakerModel
+    @State private var confirm = false
+
+    var body: some View {
+        Group {
+            if model.messages.isEmpty {
+                ContentUnavailableView("暂无对话", systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("这里显示群晖本次运行中的最近对话。"))
+            } else {
+                List {
+                    ForEach(Array(model.messages.enumerated()), id: \.offset) { _, entry in
+                        VStack(alignment: entry.fromUser ? .trailing : .leading, spacing: 5) {
+                            HStack(spacing: 5) {
+                                Text(entry.fromUser ? "你" : "豆包").fontWeight(.semibold)
+                                Text(Date(timeIntervalSince1970: TimeInterval(entry.time)), style: .time)
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
+                            Text(entry.text).textSelection(.enabled).padding(12)
+                                .background(entry.fromUser ? Color.bridgeAccent.opacity(0.12) :
+                                                Color(uiColor: .secondarySystemGroupedBackground),
+                                            in: RoundedRectangle(cornerRadius: 15))
+                        }
+                        .frame(maxWidth: .infinity, alignment: entry.fromUser ? .trailing : .leading)
+                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .navigationTitle("对话")
+        .toolbar {
+            Button("清空", systemImage: "trash") { confirm = true }
+                .labelStyle(.iconOnly).disabled(model.messages.isEmpty)
+        }
+        .confirmationDialog("清空群晖本次运行的对话？", isPresented: $confirm, titleVisibility: .visible) {
+            Button("清空对话", role: .destructive) { Task { await model.clearMessages() } }
+        }
+        .refreshable { await model.refreshMessages() }
+        .task { await model.refreshMessages() }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: SpeakerModel
+    @State private var draft: VoiceSettings?
+
+    var body: some View {
+        Form {
+            if let binding = Binding($draft) {
+                Section("音箱") {
+                    Stepper("拾音位移 \(binding.shift.wrappedValue)", value: binding.shift, in: 8...16)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("播放增益 \(binding.gain.wrappedValue, specifier: "%.2f")")
+                        Slider(value: binding.gain, in: 0.1...3, step: 0.05)
+                            .accessibilityLabel("播放增益")
+                    }
+                    Stepper("空闲退出 \(binding.idle.wrappedValue) 秒", value: binding.idle, in: 1...900)
+                }
+                Section("豆包人设") {
+                    TextEditor(text: binding.role).frame(minHeight: 110).accessibilityLabel("豆包人设")
+                }
+                Section {
+                    Button("保存设置") {
+                        if let draft { Task { await model.saveSettings(draft) } }
+                    }
+                } footer: {
+                    if model.pendingSettings { Text("有已保存的设置，重启群晖容器后生效。") }
+                }
+            } else {
+                Button("加载设置") { Task { await model.loadSettings(); draft = model.settings } }
+            }
+            Section("连接") {
+                if let host = model.connection?.url.host { LabeledContent("服务器", value: host) }
+                Button("退出登录", role: .destructive) { model.signOut() }
+            }
+        }
+        .navigationTitle("设置")
+        .task { await model.loadSettings(); draft = model.settings }
+    }
+}
