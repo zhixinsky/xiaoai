@@ -18,6 +18,8 @@ final class SpeakerModel: ObservableObject {
 
     private let recorder = PhoneRecorder()
     private var press = UUID()
+    private var recordingMode: VoiceMode = .ask
+    private var recordingSender: SenderRole = .father
     private var stopTimer: Task<Void, Never>?
     private var api: SpeakerAPI? { connection.map { SpeakerAPI(connection: $0) } }
 
@@ -104,8 +106,14 @@ final class SpeakerModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    func beginPress() {
+    func beginPress(mode: VoiceMode, sender: SenderRole) {
         guard connection != nil, voice.available == true, !preparing, !recording, !sending else { return }
+        if mode == .relay && voice.relay != true {
+            error = "目前的群晖服务还不支持转述模式，请更新容器。"
+            return
+        }
+        recordingMode = mode
+        recordingSender = sender
         let current = UUID()
         press = current
         preparing = true
@@ -137,11 +145,13 @@ final class SpeakerModel: ObservableObject {
         do {
             let data = try recorder.stop()
             sending = true
+            let mode = recordingMode, sender = recordingSender
             Task {
                 defer { sending = false }
                 do {
                     let reply: VoiceStatus = try await api.request("remote-voice", method: "POST",
-                        action: "remote-voice", body: data, type: "application/octet-stream")
+                        action: "remote-voice", body: data, type: "application/octet-stream", mode: mode,
+                        sender: mode == .relay ? sender : nil)
                     if connection?.url == api.connection.url { voice = reply }
                 } catch { self.error = error.localizedDescription }
             }

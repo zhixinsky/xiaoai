@@ -64,6 +64,8 @@ struct ConnectView: View {
 struct TalkView: View {
     @ObservedObject var model: SpeakerModel
     @State private var held = false
+    @AppStorage("lx06VoiceMode") private var mode: VoiceMode = .ask
+    @AppStorage("lx06SenderRole") private var sender: SenderRole = .father
 
     var body: some View {
         ScrollView {
@@ -86,6 +88,26 @@ struct TalkView: View {
                 }
                 .padding(16)
                 .background(.background, in: RoundedRectangle(cornerRadius: 22))
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("喊话模式", selection: $mode) {
+                        ForEach(VoiceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if mode == .relay {
+                        Picker("我的身份", selection: $sender) {
+                            ForEach(SenderRole.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        Text("豆包会用你的身份转达录音里的话。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("向豆包提问，让它在家中音箱回答。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(16)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22))
+                .disabled(model.preparing || model.recording || model.sending || model.voice.busy)
                 VStack(spacing: 17) {
                     Text(model.recording ? "松开发送" : "按住说话")
                         .font(.title2.weight(.semibold))
@@ -102,7 +124,7 @@ struct TalkView: View {
                             .onChanged { _ in
                                 guard !held else { return }
                                 held = true
-                                model.beginPress()
+                                model.beginPress(mode: mode, sender: sender)
                             }
                             .onEnded { _ in
                                 held = false
@@ -112,7 +134,7 @@ struct TalkView: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction {
                             if model.recording { model.release(send: true) }
-                            else { model.beginPress() }
+                            else { model.beginPress(mode: mode, sender: sender) }
                         }
                     Text(model.recording ? "正在录音 · 最长 15 秒" :
                          model.preparing ? "正在准备麦克风" :

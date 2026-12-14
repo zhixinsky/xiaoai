@@ -78,9 +78,33 @@ struct Message: Decodable {
     var fromUser: Bool { role == "user" }
 }
 
+enum VoiceMode: String, CaseIterable {
+    case ask, relay
+    var title: String { self == .ask ? "直接问豆包" : "让豆包转述" }
+}
+
+enum SenderRole: String, CaseIterable {
+    case father, mother, grandfather, grandmother, family
+    case maternalGrandfather = "maternal-grandfather"
+    case maternalGrandmother = "maternal-grandmother"
+
+    var title: String {
+        switch self {
+        case .father: return "爸爸"
+        case .mother: return "妈妈"
+        case .grandfather: return "爷爷"
+        case .grandmother: return "奶奶"
+        case .maternalGrandfather: return "外公"
+        case .maternalGrandmother: return "外婆"
+        case .family: return "家人"
+        }
+    }
+}
+
 struct VoiceStatus: Decodable {
     let state: String
     let available: Bool?
+    var relay: Bool? = nil
     var busy: Bool { ["queued", "connecting", "waiting", "speaking"].contains(state) }
     var label: String {
         switch state {
@@ -122,13 +146,16 @@ struct SpeakerAPI {
 
     func request<Value: Decodable>(_ endpoint: String, method: String = "GET",
                                    action: String? = nil, body: Data? = nil,
-                                   type: String = "application/json") async throws -> Value {
+                                   type: String = "application/json", mode: VoiceMode? = nil,
+                                   sender: SenderRole? = nil) async throws -> Value {
         var request = URLRequest(url: connection.url.appendingPathComponent("api").appendingPathComponent(endpoint))
         request.httpMethod = method
         request.timeoutInterval = 15
         let credentials = Data("\(connection.user):\(connection.password)".utf8).base64EncodedString()
         request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
         if let action { request.setValue(action, forHTTPHeaderField: "X-LX06-Settings") }
+        if let mode { request.setValue(mode.rawValue, forHTTPHeaderField: "X-LX06-Voice-Mode") }
+        if let sender { request.setValue(sender.rawValue, forHTTPHeaderField: "X-LX06-Sender") }
         if let body {
             request.setValue(type, forHTTPHeaderField: "Content-Type")
             request.httpBody = body

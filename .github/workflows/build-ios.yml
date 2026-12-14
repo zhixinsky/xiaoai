@@ -1,8 +1,5 @@
 name: Build native LX06 iOS app
 on:
-  push:
-    branches: [ios-app]
-    paths: [ios/**, .github/workflows/build-ios.yml]
   workflow_dispatch:
 
 permissions:

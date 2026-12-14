@@ -1,7 +1,5 @@
 name: Build LX06 bridge and O2 server
 on:
-  push:
-    branches: [synology-o2-optimized]
   workflow_dispatch:
 
 permissions:
