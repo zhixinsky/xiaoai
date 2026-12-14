@@ -1,7 +1,7 @@
 name: Build LX06 bridge and O2 server
 on:
   push:
-    branches: [synology-bridge]
+    branches: [synology-native]
   workflow_dispatch:
 
 permissions:
@@ -56,14 +56,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Download verified ARMv7 server
-        uses: actions/download-artifact@v4
-        with:
-          name: lx06-bridge-and-o2-server
-          github-token: ${{ github.token }}
-          run-id: 49213095361
-      - name: Build NAS image with ARMv7 runtime
-        run: docker build -f deploy/synology/Dockerfile -t xiaoai-lx06-o2:amd64 .
+      - name: Build native NAS image
+        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:native-amd64 .
       - name: Smoke-test server startup
         run: |
           config="$(mktemp -d)"
@@ -71,16 +65,15 @@ jobs:
           printf '\n[bridge]\nmode = server\nlisten_addr = 127.0.0.1\nlisten_port = 5100\nallowed_client_ip = 127.0.0.1\ntoken = smoke-test-only\n' >> "$config/config.ini"
           chmod 600 "$config/config.ini"
           sudo chown -R 0:0 "$config"
-          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:amd64
+          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:native-amd64
           trap 'docker logs lx06-smoke; docker rm -f lx06-smoke >/dev/null' EXIT
           timeout 30 bash -c 'until (echo >/dev/tcp/127.0.0.1/5100) 2>/dev/null; do sleep 1; done'
       - name: Export image
-        run: docker save xiaoai-lx06-o2:amd64 | gzip > xiaoai-lx06-o2-amd64.tar.gz
+        run: docker save xiaoai-lx06-o2:native-amd64 | gzip > xiaoai-lx06-o2-native-amd64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: synology-o2-amd64
+          name: synology-o2-native-amd64
           path: |
-            xiaoai-lx06-o2-amd64.tar.gz
-            deploy/synology/compose.yaml
+            xiaoai-lx06-o2-native-amd64.tar.gz
           if-no-files-found: error
           compression-level: 0
