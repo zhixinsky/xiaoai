@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build native NAS image
-        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:optimized-v3-amd64 .
+        run: docker build -f deploy/synology/Dockerfile.native -t xiaoai-lx06-o2:optimized-v4-amd64 .
       - name: Smoke-test server startup
         run: |
           config="$(mktemp -d)"
@@ -24,13 +24,19 @@ jobs:
           printf "%s\n" smoke-dashboard-password > "$config/web-password"
           chmod 600 "$config/config.ini" "$config/web-password"
           sudo chown -R 0:0 "$config"
-          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:optimized-v3-amd64
+          docker run -d --name lx06-smoke --network host -v "$config:/data/xiaoai-plus" xiaoai-lx06-o2:optimized-v4-amd64
           trap 'docker logs lx06-smoke; docker rm -f lx06-smoke >/dev/null' EXIT
           timeout 30 bash -c 'until (echo >/dev/tcp/127.0.0.1/5100) 2>/dev/null; do sleep 1; done'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/)" = 401
           curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:8088/ | grep -q 'LX06 豆包'
           cfg_hash="$(sudo sha256sum "$config/config.ini")"
           credentials=admin:smoke-dashboard-password
+          history=http://127.0.0.1:8088/api/history
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$history")" = 401
+          curl -fsS -u "$credentials" "$history" | jq -e 'length == 0'
+          test "$(curl -sS -u "$credentials" -X POST -o /dev/null -w '%{http_code}' "$history")" = 403
+          curl -fsS -u "$credentials" -X POST -H 'X-LX06-Settings: clear-history' "$history" | jq -e '.cleared'
+          curl -fsS -u "$credentials" http://127.0.0.1:8088/api/status | jq -e '.connected == false and .dropped == 0'
           url=http://127.0.0.1:8088/api/settings
           settings='{"s32_shift":12,"playback_gain":1.5,"idle_seconds":45,"system_role":"测试助手"}'
           test "$(curl -sS -u "$credentials" -o /dev/null -w '%{http_code}' -X POST --data "$settings" "$url")" = 403
@@ -42,11 +48,11 @@ jobs:
           docker restart lx06-smoke
           timeout 30 bash -c 'until curl -fsS -u admin:smoke-dashboard-password http://127.0.0.1:8088/api/settings | jq -e ".active.idle_seconds == 45 and .active.s32_shift == 12"; do sleep 1; done'
       - name: Export image
-        run: docker save xiaoai-lx06-o2:optimized-v3-amd64 | gzip > xiaoai-lx06-o2-optimized-v3-amd64.tar.gz
+        run: docker save xiaoai-lx06-o2:optimized-v4-amd64 | gzip > xiaoai-lx06-o2-optimized-v4-amd64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: synology-o2-optimized-v3-amd64
+          name: synology-o2-optimized-v4-amd64
           path: |
-            xiaoai-lx06-o2-optimized-v3-amd64.tar.gz
+            xiaoai-lx06-o2-optimized-v4-amd64.tar.gz
           if-no-files-found: error
           compression-level: 0

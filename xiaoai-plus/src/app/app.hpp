@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -98,6 +99,7 @@ class App {
   void LogKwsDiagnostics();
   void OnAudio(const std::vector<uint8_t>& chunk, uint64_t generation = 0);
   void StartBridgeDashboard();
+  void RecordDashboardMessage(bool from_user, const std::string& text);
   void OnBridgeCloudAudio(const std::vector<uint8_t>& chunk, bool finished);
   void OnPlaybackChunkProcessed(bool success);
   void OnPlaybackStall();
@@ -174,6 +176,14 @@ class App {
   std::unique_ptr<audio::AplayPlayer> player_;
   std::unique_ptr<bridge::Ax5BridgeServer> bridge_server_;
   std::unique_ptr<ix::HttpServer> dashboard_;
+  struct DashboardMessage {
+    int64_t time;
+    bool from_user;
+    std::string text;
+  };
+  std::atomic<bool> dashboard_history_enabled_{false};
+  std::mutex dashboard_history_mu_;
+  std::deque<DashboardMessage> dashboard_history_;
   std::atomic<int64_t> last_local_wake_{0};
   std::atomic<float> last_wake_score_{0};
   std::atomic<int64_t> pending_wake_ms_{0};

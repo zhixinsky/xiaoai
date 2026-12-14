@@ -320,6 +320,8 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
     if(!legacy_effects_live_.load())return;
     exit_echo_guard_.Update(event.response_id,event.text,
       event.type=="response.output_text.done",event.type=="response.created");
+    if (event.type == "response.output_text.done" && gate_->step() == wakeup::Step::kActive)
+      RecordDashboardMessage(false, event.text);
     if(event.type=="response.done") {
       {std::lock_guard<std::mutex> lock(mu_);reply_pending_=false;}
       control_cv_.notify_one();
@@ -1115,6 +1117,7 @@ void App::Stop() {
   control_cv_.notify_all();
   if (control_thread_.joinable()) control_thread_.join();
   // End paid uplink before joining any playback thread or external audio process.
+  dashboard_history_enabled_.store(false);
   if (dashboard_) { dashboard_->stop(); dashboard_.reset(); }
   if (client_) client_->Stop();
   if (fresh_client_) fresh_client_->Stop();
@@ -1810,6 +1813,7 @@ void App::OnAsrFinal(const std::string& text) {
      gate_ && gate_->step()==wakeup::Step::kActive)
     kLog->info("identity input text={}",memory::IdentityLogText(text));
   if (gate_ && gate_->step() == wakeup::Step::kActive) {
+    RecordDashboardMessage(true, text);
     gate_->SetUserTurnOpen(false);
     gate_->RefreshTimeout();
     if (!MatchedExitCommand(text)) SetLed(LedMode::kThink);

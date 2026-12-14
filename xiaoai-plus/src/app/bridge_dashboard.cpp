@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "app/bridge_dashboard_page.hpp"
 
 #include <arpa/inet.h>
 #include <ctime>
@@ -40,6 +41,21 @@ std::string ReadAuthorization() {
 }
 }  // namespace
 
+void App::RecordDashboardMessage(bool from_user, const std::string& text) {
+  if (!dashboard_history_enabled_.load() ||
+      text.find_first_not_of(" \r\n\t") == std::string::npos) return;
+  constexpr size_t kHistorySize = 60;
+  constexpr size_t kMessageBytes = 6000;
+  size_t length = text.size();
+  if (length > kMessageBytes) {
+    length = kMessageBytes;
+    while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xc0) == 0x80) --length;
+  }
+  std::lock_guard<std::mutex> lock(dashboard_history_mu_);
+  if (dashboard_history_.size() == kHistorySize) dashboard_history_.pop_front();
+  dashboard_history_.push_back({std::time(nullptr), from_user, text.substr(0, length)});
+}
+
 void App::StartBridgeDashboard() {
   if (cfg_.realtime.protocol != "o2") return;
   auto authorization = ReadAuthorization();
@@ -65,6 +81,37 @@ void App::StartBridgeDashboard() {
       response->description = "Unauthorized";
       response->headers["WWW-Authenticate"] = "Basic realm=\"LX06\"";
       return response;
+    }
+    if (request->uri == "/api/history") {
+      response->headers["Content-Type"] = "application/json; charset=utf-8";
+      if (request->method == "GET") {
+        nlohmann::json messages = nlohmann::json::array();
+        {
+          std::lock_guard<std::mutex> lock(dashboard_history_mu_);
+          for (const auto& entry : dashboard_history_) {
+            messages.push_back({{"time", entry.time}, {"role", entry.from_user ? "user" : "assistant"},
+                                {"text", entry.text}});
+          }
+        }
+        response->statusCode = 200;
+        response->description = "OK";
+        response->body = messages.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        return response;
+      }
+      if (request->method == "POST") {
+        const auto action = request->headers.find("X-LX06-Settings");
+        if (action == request->headers.end() || action->second != "clear-history") {
+          response->statusCode = 403;
+          response->description = "Forbidden";
+          return response;
+        }
+        std::lock_guard<std::mutex> lock(dashboard_history_mu_);
+        dashboard_history_.clear();
+        response->statusCode = 200;
+        response->description = "OK";
+        response->body = R"({"cleared":true})";
+        return response;
+      }
     }
     if (request->uri == "/api/settings") {
       response->headers["Content-Type"] = "application/json; charset=utf-8";
@@ -114,105 +161,40 @@ void App::StartBridgeDashboard() {
         return response;
       }
     }
+    if (request->method == "GET" && request->uri == "/api/status") {
+      nlohmann::json usage = nullptr;
+      try {
+        usage = realtime::DailyUsage(cfg_.conversation.usage_dir).ReadToday();
+      } catch (...) {
+        // Usage errors don't prevent viewing the bridge status.
+      }
+      const auto last_latency = last_wake_to_audio_ms_.load();
+      const auto score = last_wake_score_.load();
+      response->statusCode = 200;
+      response->description = "OK";
+      response->headers["Content-Type"] = "application/json; charset=utf-8";
+      response->body = nlohmann::json{
+          {"connected", bridge_server_->ClientConnected()}, {"active", session_ready_.load()},
+          {"usage", usage}, {"wake", last_local_wake_.load()},
+          {"score", score > 0 ? nlohmann::json(score) : nlohmann::json(nullptr)},
+          {"latency", last_latency >= 0 ? nlohmann::json(last_latency) : nlohmann::json(nullptr)},
+          {"uplink", bridge_server_->DroppedUplinkFrames()}, {"disconnects", bridge_server_->Disconnects()},
+          {"dropped", bridge_server_->DroppedPlaybackBlocks()}}.dump();
+      return response;
+    }
     if (request->method != "GET" || request->uri != "/") {
       response->statusCode = 404;
       response->description = "Not Found";
       return response;
     }
-
-    std::string usage = "暂不可用";
-    try {
-      usage = std::to_string(realtime::DailyUsage(cfg_.conversation.usage_dir).ReadToday());
-    } catch (...) {
-      // A usage-file error does not prevent viewing connection status.
-    }
-    const auto wake = last_local_wake_.load();
-    const auto now = std::time(nullptr);
-    const std::string last_wake = wake > 0 && now >= wake
-        ? std::to_string(now - wake) + " 秒前" : "本次运行尚无记录";
-
     response->statusCode = 200;
     response->description = "OK";
     response->headers["Content-Type"] = "text/html; charset=utf-8";
-    response->body = fmt::format(R"HTML(<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LX06 豆包</title>
-<style>
-body{{font:17px system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1.25rem;color:#17211c;background:#f1f5f2}}
-h1{{font-size:2rem}}dl,form{{background:#fff;border:1px solid #cdd8cf;border-radius:1rem;padding:1rem 1.25rem}}
-div{{display:flex;justify-content:space-between;gap:1rem;padding:.8rem 0;border-bottom:1px solid #e4eae5}}
-div:last-child{{border:0}}dd{{margin:0;font-weight:600;text-align:right}}p{{color:#43534a;font-size:.9rem}}
-label{{display:block;margin:.8rem 0}}input,textarea,button{{font:inherit;box-sizing:border-box}}
-input,textarea{{display:block;width:100%;padding:.4rem;border:1px solid #9aa99e;border-radius:.35rem}}
-textarea{{min-height:6rem}}button{{padding:.45rem .8rem;cursor:pointer}}
-</style>
-<h1>LX06 豆包</h1><h2>运行诊断</h2><dl>
-<div><dt>音箱</dt><dd>{}</dd></div><div><dt>O2 会话</dt><dd>{}</dd></div>
-<div><dt>最近唤醒</dt><dd>{}</dd></div><div><dt>今日用量（Token）</dt><dd>{}</dd></div>
-<div><dt>最近识别分数</dt><dd>{}</dd></div>
-<div><dt>唤醒到首个云端音频</dt><dd>{}</dd></div>
-<div><dt>上行缺帧 / 断线</dt><dd>{} / {}</dd></div>
-<div><dt>播放队列丢块</dt><dd>{}</dd></div>
-</dl>
-<button type="button" id="refresh">刷新状态</button>
-<h2>设置</h2>
-<form id="settings">
-<label>拾音位移（越低越灵敏）<input name="s32_shift" type="number" min="8" max="16" required></label>
-<label>播放增益<input name="playback_gain" type="number" min=".1" max="3" step=".01" required></label>
-<label>空闲退出（秒）<input name="idle_seconds" type="number" min="1" max="900" required></label>
-<label>人设<textarea name="system_role" maxlength="1500" required></textarea></label>
-<p>保存后在下次重启容器时生效。</p>
-<button id="save" disabled>保存设置</button><p id="message" role="status"></p>
-</form>)HTML",
-        bridge_server_->ClientConnected() ? "已连接" : "未连接",
-        session_ready_.load() ? "进行中" : "空闲", last_wake, usage,
-        last_wake_score_.load() > 0 ? fmt::format("{:.3f}", last_wake_score_.load()) : "—",
-        last_wake_to_audio_ms_.load() >= 0 ? fmt::format("{} ms", last_wake_to_audio_ms_.load()) : "—",
-        bridge_server_->DroppedUplinkFrames(), bridge_server_->Disconnects(),
-        bridge_server_->DroppedPlaybackBlocks());
-    response->body += R"HTML(
-<script>
-const form = document.querySelector('#settings');
-const message = document.querySelector('#message');
-const save = document.querySelector('#save');
-let dirty = false;
-form.addEventListener('input', () => { dirty = true; });
-document.querySelector('#refresh').onclick = () => {
-  if (!dirty || confirm('放弃未保存的修改并刷新？')) location.reload();
-};
-async function load() {
-  const response = await fetch('/api/settings');
-  if (!response.ok) throw new Error();
-  const data = await response.json();
-  for (const [key, value] of Object.entries(data.saved)) {
-    form.elements[key].value = key === 'playback_gain' ? Number(value).toFixed(2) : value;
-  }
-  message.textContent = !data.saved_readable ? '设置文件无效，页面显示当前生效值。' :
-    JSON.stringify(data.active) !== JSON.stringify(data.saved) ? '有已保存的设置，等待重启。' : '';
-  save.disabled = false;
-}
-load().catch(() => { message.textContent = '读取设置失败。'; });
-form.onsubmit = async event => {
-  event.preventDefault();
-  save.disabled = true;
-  const data = Object.fromEntries(new FormData(form));
-  for (const key of ['s32_shift', 'playback_gain', 'idle_seconds']) data[key] = Number(data[key]);
-  try {
-    const response = await fetch('/api/settings', {
-      method: 'POST', headers: {'Content-Type': 'application/json', 'X-LX06-Settings': 'save'},
-      body: JSON.stringify(data)
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || '保存失败。');
-    dirty = false;
-    message.textContent = '已保存。重启容器后生效。';
-  } catch (error) {
-    message.textContent = error.message || '保存失败。';
-  } finally {
-    save.disabled = false;
-  }
-};
-</script></html>)HTML";
+    response->headers["Referrer-Policy"] = "no-referrer";
+    response->headers["Content-Security-Policy"] =
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+    response->body = kBridgeDashboardPage;
     return response;
   });
   const auto result = dashboard->listen();
@@ -222,6 +204,7 @@ form.onsubmit = async event => {
   }
   dashboard->start();
   dashboard_ = std::move(dashboard);
+  dashboard_history_enabled_.store(true);
   kLog->info("dashboard listening on {}:{}", address, kDashboardPort);
 }
 }  // namespace xiaoai_plus::app
