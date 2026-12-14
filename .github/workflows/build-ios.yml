@@ -48,7 +48,6 @@ jobs:
           xcrun simctl boot "$simulator"
           xcodebuild -project LX06.xcodeproj -scheme LX06 -configuration Debug             -sdk iphonesimulator -destination "id=$simulator" -derivedDataPath "$RUNNER_TEMP/lx06-simulator"             CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/lx06-simulator.log"
           xcrun simctl bootstatus "$simulator" -b
-          xcrun simctl status_bar "$simulator" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
           xcrun simctl install "$simulator" "$RUNNER_TEMP/lx06-simulator/Build/Products/Debug-iphonesimulator/LX06.app"
           xcrun simctl launch "$simulator" cn.dokor.lx06
           sleep 3
