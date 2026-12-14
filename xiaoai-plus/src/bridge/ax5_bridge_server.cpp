@@ -147,6 +147,7 @@ bool Ax5BridgeServer::Play(const std::vector<uint8_t>& chunk, uint64_t generatio
     return false;
   }
   if (static_cast<int>(play_queue_.size()) >= output_queue_frames_) {
+    ++dropped_playback_blocks_;
     kLog->warn("bridge playback queue limit reached (chunks={}, incoming_bytes={})",
                play_queue_.size(), chunk.size());
     return false;
@@ -443,6 +444,7 @@ void Ax5BridgeServer::RunClientSession(int client_fd, const std::string& peer_ip
     NotifyChunkProcessed(item.generation, ChunkResult::kFailed, item.notify);
   }
 
+  ++disconnects_;
   kLog->info("bridge client {} disconnected (seq_gaps={})", peer_ip, total_seq_gaps_);
   std::function<void()> on_disc;
   {
@@ -552,6 +554,7 @@ void Ax5BridgeServer::ClientReadLoop(int client_fd) {
         if (payload.size() < sizeof(AudioUpMeta)) break;
         if (expected_seq != 0 && hdr.seq > expected_seq) {
           total_seq_gaps_ += (hdr.seq - expected_seq);
+          dropped_uplink_frames_.fetch_add(hdr.seq - expected_seq);
           if (total_seq_gaps_ <= 5 || total_seq_gaps_ % 50 == 0) {
             kLog->warn("uplink audio seq gap detected (total_gaps={})", total_seq_gaps_);
           }

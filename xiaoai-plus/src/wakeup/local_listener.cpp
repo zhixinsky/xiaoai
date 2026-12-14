@@ -76,6 +76,7 @@ LocalListener::Decision LocalListener::AnalyzePcm(const std::vector<uint8_t>& ch
         cfg_.exit_playback_threshold,end_session);
     } else if (allow_wake && cfg_.trigger->Allows(hit->keyword)) {
       kLog->info("kws wake keyword={} score={:.4f}", hit->keyword, hit->score);
+      if (cfg_.on_wake_score) cfg_.on_wake_score(hit->score);
       if (prefix_birth_.time_since_epoch().count()) {decision_birth = prefix_birth_;held_prefix = true;}
       decided = decider_.OnHit(hit->keyword, now);
       if (!decided && !prefix_birth_.time_since_epoch().count()) {prefix_birth_ = birth;prefix_due_ = now + std::chrono::milliseconds(1100);due = prefix_due_;}

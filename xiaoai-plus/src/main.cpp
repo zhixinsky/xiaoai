@@ -12,6 +12,7 @@
 
 #include "app/app.hpp"
 #include "config/config.hpp"
+#include "config/dashboard_settings.hpp"
 #include "memory/selftest.hpp"
 
 namespace {
@@ -108,6 +109,14 @@ int main(int argc, char** argv) {
   try {
     auto cfg = kws_only ? xiaoai_plus::config::Config{}
                         : xiaoai_plus::config::load(config_path, memory_selftest);
+    if (config_path == xiaoai_plus::config::kDashboardConfig &&
+        cfg.bridge.mode == "server" && cfg.realtime.protocol == "o2" && !memory_selftest) {
+      try {
+        xiaoai_plus::config::LoadDashboardSettings(cfg);
+      } catch (...) {
+        std::cerr << "invalid web settings; using config.ini values" << std::endl;
+      }
+    }
     if (!keywords_file.empty()) cfg.wakeup.keywords_file = keywords_file;
     if (experimental_pcm_option) {
       cfg.wakeup.kws_threshold = kws_threshold;

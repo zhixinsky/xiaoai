@@ -33,6 +33,7 @@ class LocalListener {
     // Strong commands bypass these protections throughout an active session.
     std::chrono::milliseconds exit_after_wake{2500};
     std::chrono::milliseconds exit_after_ai_speech{500};
+    std::function<void(float)> on_wake_score;
   };
 
   explicit LocalListener(Config cfg);

@@ -287,6 +287,7 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
     kLog->info("local KWS requested conversation exit");
     EndLocalConversation("local_kws_exit");
   };
+  kws_cfg.on_wake_score = [this](float score) { last_wake_score_.store(score); };
   kws_listener_ = std::make_unique<wakeup::LocalListener>(kws_cfg);
 
   realtime::Client::Callbacks callbacks;
@@ -1764,6 +1765,14 @@ void App::OnPlaybackChunkProcessed(bool success) {
 }
 
 void App::OnSetAiSpeaking(bool is_speaking) {
+  if (is_speaking) {
+    const auto start = pending_wake_ms_.exchange(0);
+    if (start > 0) {
+      const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      last_wake_to_audio_ms_.store(now - start);
+    }
+  }
   bool gate_speaking = is_speaking;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -1863,6 +1872,7 @@ void App::OnUserActivity() {
 }
 
 void App::OnSessionClosed(const std::string& reason) {
+  pending_wake_ms_.store(0);
   if (memory_switching_.load()) return;
   if (stopping_.load()) {
     return;
@@ -2035,7 +2045,11 @@ void App::UplinkLevelEvent(int event) {
 
 void App::OnArm(const std::string& reason) {OnArm(reason,KwsTicket{});}
 void App::OnArm(const std::string& reason,const KwsTicket& ticket) {
-  if (reason.rfind("local_kws:", 0) == 0) last_local_wake_.store(std::time(nullptr));
+  if (reason.rfind("local_kws:", 0) == 0) {
+    last_local_wake_.store(std::time(nullptr));
+    pending_wake_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+  }
   if(ticket && !KwsTicketCurrent(ticket))return;
   if(!ticket)InvalidateKws();
   exit_echo_guard_.Reset();

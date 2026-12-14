@@ -66,6 +66,9 @@ class Ax5BridgeServer {
 
   uint64_t CaptureGeneration() const { return capture_generation_.load(); }
   bool ClientConnected() const { return client_alive_.load(); }
+  uint64_t DroppedUplinkFrames() const { return dropped_uplink_frames_.load(); }
+  uint64_t DroppedPlaybackBlocks() const { return dropped_playback_blocks_.load(); }
+  uint64_t Disconnects() const { return disconnects_.load(); }
 
  private:
   struct OutCtrl {
@@ -113,6 +116,9 @@ class Ax5BridgeServer {
   std::atomic<uint32_t> ctrl_seq_{0};
   std::atomic<int64_t> last_rx_ms_{0};
   uint64_t total_seq_gaps_{0};
+  std::atomic<uint64_t> dropped_uplink_frames_{0};
+  std::atomic<uint64_t> dropped_playback_blocks_{0};
+  std::atomic<uint64_t> disconnects_{0};
 
   // Callbacks
   std::mutex cb_mu_;

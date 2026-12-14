@@ -175,6 +175,9 @@ class App {
   std::unique_ptr<bridge::Ax5BridgeServer> bridge_server_;
   std::unique_ptr<ix::HttpServer> dashboard_;
   std::atomic<int64_t> last_local_wake_{0};
+  std::atomic<float> last_wake_score_{0};
+  std::atomic<int64_t> pending_wake_ms_{0};
+  std::atomic<int64_t> last_wake_to_audio_ms_{-1};
   std::unique_ptr<realtime::Client> client_;
   std::unique_ptr<realtime::Client> fresh_client_;
   std::unique_ptr<audio::shadow::PairedWebrtcAec> barge_aec_;
