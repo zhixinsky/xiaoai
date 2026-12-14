@@ -1,7 +1,34 @@
 import SwiftUI
 
 extension Color {
-    static let bridgeAccent = Color(red: 0.10, green: 0.44, blue: 0.43)
+    static let bridgeAccent = Color(red: 0.78, green: 0.31, blue: 0.10)
+}
+
+private extension View {
+    @ViewBuilder
+    func speakerActionStyle(prominent: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent)
+            } else {
+                self.buttonStyle(.glass)
+            }
+        } else if prominent {
+            self.buttonStyle(.borderedProminent)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+    }
+
+    @ViewBuilder
+    func microphoneSurface(recording: Bool) -> some View {
+        let color = recording ? Color.red : .bridgeAccent
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.tint(color).interactive(), in: Circle())
+        } else {
+            self.foregroundStyle(.white).background(color, in: Circle())
+        }
+    }
 }
 
 struct ConnectView: View {
@@ -13,11 +40,11 @@ struct ConnectView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Image(systemName: "hifispeaker.fill")
-                    .font(.system(size: 32, weight: .medium))
-                    .foregroundStyle(Color.bridgeAccent)
-                    .frame(width: 70, height: 70)
-                    .background(Color.bridgeAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 21))
+                Image("SpeakerArtwork")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 82, height: 82)
+                    .clipShape(RoundedRectangle(cornerRadius: 23))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("连接家中音箱").font(.largeTitle.bold())
@@ -47,7 +74,7 @@ struct ConnectView: View {
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 7)
                 }
-                .buttonStyle(.borderedProminent)
+                .speakerActionStyle(prominent: true)
                 .controlSize(.large)
                 .disabled(password.isEmpty || model.connecting)
             }
@@ -73,13 +100,15 @@ struct TalkView: View {
         ScrollView {
             VStack(spacing: 18) {
                 HStack(spacing: 14) {
-                    Image(systemName: "hifispeaker.fill")
-                        .font(.title2).foregroundStyle(Color.bridgeAccent)
+                    Image("SpeakerArtwork")
+                        .resizable()
+                        .scaledToFill()
                         .frame(width: 48, height: 48)
-                        .background(Color.bridgeAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 15))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("家中音箱").font(.headline)
-                        Text("LX06 · 豆包").font(.subheadline).foregroundStyle(.secondary)
+                        Text("小爱音箱 · LX06").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Label(model.status?.connected == true ? "在线" : "未连接",
@@ -100,10 +129,10 @@ struct TalkView: View {
                             ForEach(SenderRole.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.menu)
-                        Text("豆包会用你的身份转达录音里的话。")
+                        Text("助手会以你的身份转达语音或文字。")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        Text("向豆包提问，让它在家中音箱回答。")
+                        Text("在这里提问，家里的音箱会播报回复。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -115,11 +144,8 @@ struct TalkView: View {
                         .font(.title2.weight(.semibold))
                     Image(systemName: model.recording ? "waveform" : "mic.fill")
                         .font(.system(size: 37, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 114, height: 114)
-                        .background(model.recording ? Color.red : Color.bridgeAccent, in: Circle())
-                        .padding(10)
-                        .background(Color.bridgeAccent.opacity(0.11), in: Circle())
+                        .frame(width: 108, height: 108)
+                        .microphoneSurface(recording: model.recording)
                         .opacity(model.voice.available == true || model.recording ? 1 : 0.5)
                         .contentShape(Circle())
                         .gesture(DragGesture(minimumDistance: 0)
@@ -146,10 +172,10 @@ struct TalkView: View {
                     .accessibilityAddTraits(.updatesFrequently)
                     if model.recording || model.preparing {
                         Button("取消录音") { held = false; model.release(send: false) }
-                            .buttonStyle(.bordered)
+                            .speakerActionStyle()
                     } else if model.voice.busy {
                         Button("停止回复", role: .destructive) { Task { await model.stopReply() } }
-                            .buttonStyle(.bordered)
+                            .speakerActionStyle()
                     }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 36)
@@ -157,7 +183,7 @@ struct TalkView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("打字发送", systemImage: "keyboard")
                         .font(.headline)
-                    TextField(mode == .ask ? "输入想问豆包的问题" : "输入想转述的话",
+                    TextField(mode == .ask ? "输入你的问题" : "输入想转述的话",
                               text: $typedMessage, axis: .vertical)
                         .lineLimit(2...6)
                         .focused($typing)
@@ -180,7 +206,7 @@ struct TalkView: View {
                         } label: {
                             Label("发送", systemImage: "arrow.up.circle.fill").fontWeight(.semibold)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .speakerActionStyle(prominent: true)
                         .disabled(model.voice.textInput != true || model.voice.available != true ||
                                   model.recording || model.preparing || model.sending ||
                                   typedMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -235,7 +261,7 @@ struct HistoryView: View {
                     ForEach(Array(model.messages.enumerated()), id: \.offset) { _, entry in
                         VStack(alignment: entry.fromUser ? .trailing : .leading, spacing: 5) {
                             HStack(spacing: 5) {
-                                Text(entry.fromUser ? "你" : "豆包").fontWeight(.semibold)
+                                Text(entry.fromUser ? "你" : "助手").fontWeight(.semibold)
                                 Text(Date(timeIntervalSince1970: TimeInterval(entry.time)), style: .time)
                             }
                             .font(.caption).foregroundStyle(.secondary)
@@ -267,6 +293,7 @@ struct HistoryView: View {
 struct SettingsView: View {
     @ObservedObject var model: SpeakerModel
     @State private var draft: VoiceSettings?
+    @State private var confirmSignOut = false
 
     var body: some View {
         Form {
@@ -280,25 +307,35 @@ struct SettingsView: View {
                     }
                     Stepper("空闲退出 \(binding.idle.wrappedValue) 秒", value: binding.idle, in: 1...900)
                 }
-                Section("豆包人设") {
-                    TextEditor(text: binding.role).frame(minHeight: 110).accessibilityLabel("豆包人设")
+                Section("助手人设") {
+                    TextEditor(text: binding.role).frame(minHeight: 110).accessibilityLabel("助手人设")
                 }
-                Section {
-                    Button("保存设置") {
-                        if let draft { Task { await model.saveSettings(draft) } }
+                if model.pendingSettings {
+                    Section {
+                        Text("有已保存的设置，重启群晖容器后生效。")
+                            .foregroundStyle(.secondary)
                     }
-                } footer: {
-                    if model.pendingSettings { Text("有已保存的设置，重启群晖容器后生效。") }
                 }
             } else {
                 Button("加载设置") { Task { await model.loadSettings(); draft = model.settings } }
             }
             Section("连接") {
                 if let host = model.connection?.url.host { LabeledContent("服务器", value: host) }
-                Button("退出登录", role: .destructive) { model.signOut() }
+                Button("退出登录", role: .destructive) { confirmSignOut = true }
             }
         }
         .navigationTitle("设置")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    if let draft { Task { await model.saveSettings(draft) } }
+                }
+                .disabled(draft == nil)
+            }
+        }
+        .confirmationDialog("退出登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { model.signOut() }
+        }
         .task { await model.loadSettings(); draft = model.settings }
     }
 }

@@ -18,6 +18,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "小米AI助手"
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: 按住说话时录音，发送给家中的 LX06，让豆包通过音箱回答。
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 按住说话时录音，发送给家中的 LX06，让助手通过音箱回答。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
