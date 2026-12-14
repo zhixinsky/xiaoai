@@ -126,6 +126,24 @@ struct VoiceStatus: Decodable {
     }
 }
 
+struct WakePolicy: Codable, Equatable {
+    enum Mode: String, Codable {
+        case always, disabled, scheduled
+    }
+
+    var mode: Mode
+    var startMinute: Int
+    var endMinute: Int
+
+    enum CodingKeys: String, CodingKey {
+        case mode
+        case startMinute = "start_minute"
+        case endMinute = "end_minute"
+    }
+
+    var isValid: Bool { mode != .scheduled || startMinute != endMinute }
+}
+
 struct VoiceSettings: Codable, Equatable {
     var shift: Int
     var gain: Double

@@ -106,6 +106,17 @@ final class SpeakerModel: ObservableObject {
         }
     }
 
+    func loadWakePolicy() async throws -> WakePolicy {
+        guard let api else { throw CancellationError() }
+        return try await api.request("wake-policy")
+    }
+
+    func saveWakePolicy(_ policy: WakePolicy) async throws -> WakePolicy {
+        guard let api else { throw CancellationError() }
+        return try await api.request("wake-policy", method: "POST", action: "save-wake-policy",
+                                     body: JSONEncoder().encode(policy))
+    }
+
     func loadSettings() async {
         guard let api else { return }
         do {
